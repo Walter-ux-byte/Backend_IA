@@ -1,173 +1,224 @@
-# Sistema de Detección de Violencia mediante Inteligencia Artificial (IA) — Backend
+# Vigía — Sistema de Detección de Violencia, Pánico y Asistencia (Backend)
 
-Backend modular, escalable y robusto desarrollado con **FastAPI**, **PostgreSQL**, **SQLAlchemy**, **OpenCV**, **YOLO** y **MediaPipe**.
+Backend modular desarrollado con **FastAPI**, **PostgreSQL 18**, **SQLAlchemy**, **Alembic**, **OpenCV**, **Ultralytics YOLOv8** y **Google MediaPipe**, estructurado bajo el esquema de base de datos **Vigía** (`database/vigia.dbml`: 12 tablas, 12 relaciones, 10 enums y 3 vistas estadísticas).
 
 ---
 
-## Arquitectura del Proyecto
+## 📁 Arquitectura del Proyecto
 
 ```text
 BACKEND-IA/
 │
-├── app/                        # Núcleo de la aplicación
-│   ├── main.py                 # Instancia principal de FastAPI, middleware y lifespan
-│   ├── core/                   # Configuraciones globales, seguridad y BD
-│   │   ├── config.py           # Variables de entorno con Pydantic Settings
-│   │   ├── security.py         # Hashing de contraseñas y JWT (Fase 3)
-│   │   └── database.py         # Motor SQLAlchemy y sesiones (Fase 2)
-│   │
-│   ├── models/                 # Modelos ORM de SQLAlchemy
-│   ├── schemas/                # Esquemas y DTOs de Pydantic
-│   │   └── health.py           # Esquemas para endpoints de salud
-│   │
-│   ├── routers/                # Controladores y endpoints REST
-│   │   └── health.py           # Endpoints /health y /health/ready
-│   │
-│   ├── services/               # Lógica de negocio
-│   ├── repositories/           # Capa de abstracción de datos
-│   ├── dependencies/           # Inyección de dependencias (Auth, DB)
-│   │
-│   ├── ai/                     # Detección con IA (YOLO, MediaPipe, etc.)
-│   ├── cameras/                # Gestión de flujos de video (Webcam, MP4, RTSP)
-│   ├── notifications/          # Notificaciones por email y eventos
-│   ├── websockets/             # Servidor de WebSockets para tiempo real
-│   └── workers/                # Procesamiento asíncrono
+├── alembic/
+│   ├── env.py                                      # Configuración de Alembic vinculada a Base.metadata
+│   └── versions/
+│       └── f226974eced6_vigia_initial_schema.py    # Migración inicial Vigía (12 tablas, 10 enums, 5 semillas, 3 vistas)
 │
-├── storage/                    # Almacenamiento local de evidencias
-│   ├── images/                 # Capturas de incidentes
-│   └── videos/                 # Fragmentos de video de incidentes
+├── app/
+│   ├── main.py                                     # Punto de entrada FastAPI, CORS, lifespan y routers
+│   ├── core/
+│   │   ├── config.py                               # Variables de entorno (.env)
+│   │   ├── database.py                             # Motor SQLAlchemy y get_db
+│   │   └── security.py                             # Bcrypt, JWT Access/Refresh y revocación
+│   │
+│   ├── models/                                     # 12 tablas + 10 enums PostgreSQL (Vigía)
+│   │   ├── enums.py                                # 10 enums del DBML
+│   │   ├── user.py                                 # users, terms_and_conditions, terms_acceptances
+│   │   ├── zone.py                                 # zones
+│   │   ├── camera.py                               # cameras
+│   │   ├── siren.py                                # sirens
+│   │   ├── incident_category.py                    # incident_categories
+│   │   ├── incident.py                             # incidents
+│   │   ├── evidence.py                             # evidence
+│   │   ├── emergency_contact.py                    # emergency_contacts
+│   │   ├── notification.py                         # notifications
+│   │   └── protocol.py                             # protocols
+│   │
+│   ├── schemas/                                    # Esquemas Pydantic v2 (auth, user, zone, camera, ai, health)
+│   ├── repositories/                               # Acceso a datos (user, zone, camera)
+│   ├── services/                                   # Lógica de negocio y logs (auth, user, zone, camera, audit_service)
+│   ├── dependencies/                               # Dependencias JWT y RBAC (admin, operator, auditor)
+│   ├── routers/                                    # Controladores REST (health, auth, users, zones, cameras, ai, stats)
+│   ├── cameras/                                    # Captura OpenCV en segundo plano y streaming MJPEG
+│   └── ai/                                         # YOLOv8n, MediaPipe Pose y detectores temporales/heurísticos
 │
-├── tests/                      # Suite de pruebas automatizadas con Pytest
-│   └── test_health.py          # Pruebas de vitalidad y preparación
-│
-├── .env.example                # Plantilla de variables de entorno
-├── .env                        # Configuración activa del entorno
-├── requirements.txt            # Dependencias del proyecto
-├── pytest.ini                  # Configuración de pruebas
-└── README.md                   # Documentación técnica
+├── backups/                                        # Respaldos SQL generados con pg_dump
+├── database/
+│   └── vigia.dbml                                  # Esquema fuente de verdad Vigía
+├── logs/                                           # Logs estructurados de seguridad, hardware y correo (RNF-08)
+├── scripts/
+│   ├── init_db.py                                  # Verificación de esquema y alta interactiva de administrador
+│   ├── change_admin_password.py                    # Cambio seguro de contraseña de administrador
+│   ├── test_db_connection.py                       # Diagnóstico de conectividad PostgreSQL
+│   └── test_npm_start.py                           # Prueba de arranque de npm run start:dev
+├── storage/                                        # Almacenamiento privado de evidencias (images/, videos/)
+├── tests/                                          # Suite de 47 pruebas automatizadas (Pytest)
+├── .env.example
+├── alembic.ini
+├── package.json
+└── requirements.txt
 ```
 
 ---
 
-## Guía de Instalación y Ejecución en Windows (VS Code)
+## 🗄️ Diagrama de Relaciones (Vigía — 12 Tablas, 12 Relaciones)
 
-### 1. Requisitos Previos
-- **Python 3.10** o superior instalado en el sistema.
-- **Visual Studio Code** con la extensión oficial de Python de Microsoft.
-- **PowerShell** en Windows.
+```mermaid
+erDiagram
+    users ||--o{ terms_acceptances : "accepts (CASCADE)"
+    terms_and_conditions ||--o{ terms_acceptances : "versioned_in (RESTRICT)"
+    users ||--o{ incidents : "silences (SET NULL)"
+    users ||--o{ incidents : "reviews (SET NULL)"
 
-### 2. Creación y Activación del Entorno Virtual
-Abre una terminal de PowerShell en la raíz del proyecto (`BACKEND-IA`):
+    zones ||--o{ cameras : "contains (RESTRICT)"
+    zones ||--o{ sirens : "hosts (SET NULL)"
 
-```powershell
-# Crear el entorno virtual
-python -m venv venv
+    cameras ||--o{ incidents : "captures (RESTRICT)"
+    incident_categories ||--o{ incidents : "classifies (RESTRICT)"
+    incident_categories ||--o{ protocols : "defines (RESTRICT)"
 
-# Activar el entorno virtual
-.\venv\Scripts\Activate.ps1
+    incidents ||--o{ evidence : "backs_up (RESTRICT)"
+    incidents ||--o{ notifications : "triggers (CASCADE)"
+    emergency_contacts ||--o{ notifications : "receives (SET NULL)"
 ```
 
-> **Nota si recibes error de políticas de script en PowerShell:**
-> Ejecuta en PowerShell: `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser`
+---
 
-### 3. Instalación de Dependencias
-Con el entorno virtual activado (`(venv)` al inicio de la línea de comandos):
+## 📖 Diccionario de Datos
 
+### Módulos y Tablas
+| Módulo | Tabla | Propósito | Regla de Borrado |
+|---|---|---|---|
+| `users_and_terms` | `users` | Cuentas JWT (`admin`, `operator`, `auditor`) | Lógico (`status = 'inactive'`, `deleted_at`) |
+| `users_and_terms` | `terms_and_conditions` | Versiones legales de Términos y Condiciones | Inmutable (`RESTRICT` ante aceptaciones) |
+| `users_and_terms` | `terms_acceptances` | Bitácora única `(user_id, terms_id)` de consentimientos | `CASCADE` desde `users`, `RESTRICT` desde `terms` |
+| `infrastructure` | `zones` | Áreas físicas del recinto (`RF-15`) | Lógico (`is_active`, `deleted_at`) |
+| `infrastructure` | `cameras` | Cámaras `webcam` / `rtsp`, FPS `15..30`, estado en vivo | Lógico (`is_active`, `deleted_at`) |
+| `infrastructure` | `sirens` | Sirenas Arduino (`serial` / `bluetooth`) por zona o general | Lógico (`is_active`, `deleted_at`) |
+| `incidents_and_evidence` | `incident_categories` | Catálogo con umbral de confianza (`0..1`) y persistencia (`ms`) | Lógico (`is_active`, `deleted_at`) |
+| `incidents_and_evidence` | `incidents` | Bitácora central con `alarm_active`, silenciado y revisión humana | Protegida (`RESTRICT` con `evidence`) |
+| `incidents_and_evidence` | `evidence` | Evidencia forense privada (`image`, `video`, `audio`) | `RESTRICT` hacia `incidents` |
+| `alerts_and_protocols` | `emergency_contacts` | Agenda de contactos (`police`, `medical_brigade`, `executive`, `guard`, `other`) | Lógico (`is_active`, `deleted_at`) |
+| `alerts_and_protocols` | `notifications` | Historial de correos enviados (`sent`, `failed`) | `CASCADE` desde `incidents`, `SET NULL` desde contacto |
+| `alerts_and_protocols` | `protocols` | Procedimientos operativos estándar por categoría | Lógico (`is_active`, `deleted_at`) |
+
+### Los 10 Enums PostgreSQL
+- `user_role`: `admin`, `operator`, `auditor`
+- `user_status`: `active`, `inactive`
+- `video_source_type`: `webcam`, `rtsp`
+- `hardware_connection_type`: `serial`, `bluetooth`
+- `connection_status`: `online`, `reconnecting`, `disconnected`
+- `severity_level`: `low`, `medium`, `high`, `critical`
+- `review_status`: `pending`, `confirmed`, `false_positive`, `system_test`
+- `evidence_type`: `image`, `video`, `audio`
+- `contact_type`: `police`, `medical_brigade`, `executive`, `guard`, `other`
+- `notification_status`: `sent`, `failed`
+
+### Semilla Inicial (`incident_categories`)
+1. `PHYSICAL_ASSAULT` — *Agresión física* (`high`, umbral `0.75`, persistencia `1000 ms`)
+2. `ARMED_ASSAULT` — *Agresión armada* (`critical`, umbral `0.75`, persistencia `500 ms`)
+3. `WEAPON_DETECTED` — *Arma detectada* (`critical`, umbral `0.75`, persistencia `500 ms`)
+4. `SUSPICIOUS_BEHAVIOR` — *Conducta sospechosa* (`medium`, umbral `0.80`, persistencia `2000 ms`)
+5. `ACCIDENTAL_FALL` — *Caída accidental* (`medium`, umbral `0.75`, persistencia `2000 ms`)
+
+### Vistas Estadísticas (`RF-23`)
+- `v_incidents_by_hour`: Total de incidentes agrupados por hora (excluye `system_test`).
+- `v_incidents_by_category`: Total por categoría y severidad (excluye `system_test`).
+- `v_false_alarm_percentage`: Porcentaje de `false_positive` sobre incidentes `confirmed` + `false_positive`.
+
+---
+
+## 🚀 Instalación, Migraciones e Inicialización (Windows PowerShell)
+
+### 1. Entorno Virtual y Dependencias
 ```powershell
+.\venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 ```
 
-### 4. Configuración de Variables de Entorno
-Copia el archivo `.env.example` a `.env` (si aún no existe):
-
+### 2. Migraciones con Alembic
+La migración inicial vigente es `f226974eced6` (`alembic/versions/f226974eced6_vigia_initial_schema.py`).
 ```powershell
-Copy-Item .env.example .env
+# Verificar conexión a PostgreSQL
+npm run db:test
+
+# Aplicar migración Vigía (tablas, enums, categorías semilla y vistas)
+npm run db:migrate
+
+# Verificar revisión aplicada
+.\venv\Scripts\alembic.exe current
 ```
 
-### 5. Iniciar el Servidor de Desarrollo
-
-Puedes iniciar el servidor directamente mediante **npm** desde la terminal de VS Code:
-
+### 3. Crear Administrador de Forma Interactiva Segura
+No existen contraseñas predeterminadas públicas en el repositorio. Para crear el primer administrador (o adicionales) ingresando los datos de manera interactiva:
 ```powershell
-# Iniciar con recarga automática (desarrollo):
-npm run start:dev
-
-# Iniciar en modo estándar (producción):
-npm run start
-
-# Ejecutar pruebas automatizadas:
-npm run test
+npm run db:init
 ```
-
-También puedes ejecutarlo directamente con Python o Uvicorn si lo prefieres:
-```powershell
-.\venv\Scripts\uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-```
-
----
-
-## Comprobación de Endpoints y Documentación Interactiva
-
-Una vez iniciado el servidor, abre tu navegador web o cliente HTTP (Postman, Thunder Client) en:
-
-| Recurso | URL | Descripción |
-|---|---|---|
-| **Página de Inicio** | `http://localhost:8000/` | Metadatos y estado del servicio |
-| **Documentación Swagger** | `http://localhost:8000/docs` | Interfaz interactiva OpenAPI con botón **Authorize (JWT Bearer)** |
-| **Documentación ReDoc** | `http://localhost:8000/redoc` | Documentación estructurada de referencia |
-| **Liveness Check** | `http://localhost:8000/health` | Verifica que el servidor está activo |
-| **Readiness Check** | `http://localhost:8000/health/ready` | Verifica almacenamiento y conexión PostgreSQL |
-
----
-
-## Endpoints de Autenticación y Gestión de Usuarios (Fase 3)
-
-### Autenticación (`/api/auth`)
-- `POST /api/auth/login`: Autenticación por usuario o correo electrónico. Retorna `access_token` (60 min) y `refresh_token` (7 días).
-- `POST /api/auth/refresh`: Renovación de `access_token` mediante rotación segura de `refresh_token`.
-- `POST /api/auth/logout`: Revocación del token actual y registro en auditoría.
-- `GET /api/auth/me`: Perfil del usuario autenticado actual.
-- `POST /api/auth/change-password`: Actualización de contraseña del usuario autenticado.
-
-### Usuarios (`/api/users`)
-- `GET /api/users`: Listado paginado con filtros de `rol` y `activo` (*Roles: ADMINISTRADOR, SUPERVISOR*).
-- `POST /api/users`: Creación de nuevos usuarios con contraseña segura (*Exclusivo: ADMINISTRADOR*).
-- `GET /api/users/{id}`: Detalle de usuario (*ADMINISTRADOR, SUPERVISOR o el propio usuario*).
-- `PUT /api/users/{id}`: Actualización completa de datos, rol y contraseña (*Exclusivo: ADMINISTRADOR*).
-- `DELETE /api/users/{id}`: Eliminación lógica desactivando la cuenta (`activo = False`) (*Exclusivo: ADMINISTRADOR*).
-
-### Cómo autenticarse en Swagger UI (`/docs`):
-1. Entra a `http://localhost:8000/docs`.
-2. Haz clic en el botón verde **Authorize** (arriba a la derecha).
-3. Ingresa tu usuario (`admin`) y contraseña en los campos de login OAuth2 o ingresa el Bearer token en el campo `Value`.
-4. Haz clic en **Authorize** y prueba cualquiera de los endpoints protegidos directamente desde Swagger.
-
-### Cambiar contraseña de administrador mediante script:
+Para cambiar la contraseña de un administrador existente:
 ```powershell
 npm run admin:passwd
 ```
 
----
+### 4. Iniciar el Servidor
+```powershell
+# Desarrollo con recarga automática (http://localhost:8000 y /docs)
+npm run start:dev
 
-## 📹 Endpoints de Administración y Monitoreo de Cámaras (Fase 4)
-
-### Cámaras (`/api/cameras`)
-- `GET /api/cameras`: Listado paginado de cámaras con filtros por estado y activación (*ADMINISTRADOR, SUPERVISOR, SEGURIDAD*).
-- `POST /api/cameras`: Registro de nuevas cámaras con soporte para `WEBCAM`, `MP4` y `RTSP` (*Exclusivo: ADMINISTRADOR*).
-- `GET /api/cameras/{id}`: Detalle de una cámara con enmascaramiento de credenciales RTSP para no administradores.
-- `PUT /api/cameras/{id}`: Actualización de configuración de cámara (*Exclusivo: ADMINISTRADOR*).
-- `DELETE /api/cameras/{id}`: Desactivación lógica de la cámara y detención del hilo de captura (*Exclusivo: ADMINISTRADOR*).
-- `GET /api/cameras/{id}/status`: Consulta de telemetría en tiempo real: estado (`Conectada`, `Reconectando`, `Error`, `Desconectada`), FPS reales, latencia en ms, frames procesados y reconexiones.
-- `POST /api/cameras/{id}/start`: Inicia la captura y procesamiento de video en segundo plano mediante un hilo dedicado (*Exclusivo: ADMINISTRADOR*).
-- `POST /api/cameras/{id}/stop`: Detiene la captura y libera los recursos de OpenCV (*Exclusivo: ADMINISTRADOR*).
-- `GET /api/cameras/{id}/stream`: Transmisión en vivo en formato **MJPEG** (`multipart/x-mixed-replace; boundary=frame`), compatible con tags HTML5 `<img src="...">` y frontend React. Soporta autenticación mediante Bearer token en cabecera o como query param `?token=...`.
+# Producción / estándar
+npm run start
+```
 
 ---
 
-## Ejecución de Pruebas Automatizadas
+## 💾 Respaldo y Restauración en PostgreSQL 18
 
-Para validar que todo el sistema funciona correctamente:
+### Crear Respaldo Completo (`pg_dump`)
+```powershell
+$env:PGPASSWORD = "TU_PASSWORD_POSTGRES"
+& "C:\Program Files\PostgreSQL\18\bin\pg_dump.exe" -h localhost -p 5432 -U postgres -d sistema_violencia_db --format=plain --no-owner --no-privileges -f "backups\backup_manual.sql"
+Remove-Item Env:PGPASSWORD
+```
+
+### Restaurar un Respaldo (`psql`)
+```powershell
+$env:PGPASSWORD = "TU_PASSWORD_POSTGRES"
+& "C:\Program Files\PostgreSQL\18\bin\psql.exe" -h localhost -p 5432 -U postgres -d sistema_violencia_db -v ON_ERROR_STOP=1 -f "backups\sistema_violencia_db_backup_20261202_112632.sql"
+Remove-Item Env:PGPASSWORD
+```
+
+---
+
+## 🌐 Endpoints Disponibles
+
+| Grupo | Endpoints Principales | Roles |
+|---|---|---|
+| **Salud** | `GET /`, `GET /health`, `GET /health/ready` | Público |
+| **Autenticación** | `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/change-password` | Autenticados (Login público) |
+| **Usuarios** | `GET /api/users`, `POST /api/users`, `GET /api/users/{id}`, `PUT /api/users/{id}`, `DELETE /api/users/{id}` | `admin` (CRUD) / `auditor` (lectura) |
+| **Zonas** | `GET /api/zones`, `POST /api/zones`, `GET /api/zones/{id}`, `PUT /api/zones/{id}`, `DELETE /api/zones/{id}` | `admin` (CRUD) / Todos lectura |
+| **Cámaras** | `GET/POST/PUT/DELETE /api/cameras`, `GET /api/cameras/{id}/status`, `POST /api/cameras/{id}/start|stop`, `GET /api/cameras/{id}/stream` | `admin` (CRUD) / `operator` (operación) / Todos lectura |
+| **Prueba MP4** | `POST /api/cameras/test-mp4/start`, `POST /api/cameras/test-mp4/stop`, `GET /api/cameras/test-mp4/stream` | `admin`, `operator` |
+| **IA** | `GET /api/ai/status`, `GET /api/ai/models`, `POST /api/ai/analyze-image`, `POST /api/ai/analyze-video`, `POST /api/ai/cameras/{id}/enable|disable` | Autenticados (`enable`/`disable`: `admin`, `operator`) |
+| **Categorías y Estadísticas** | `GET /api/categories`, `GET /api/stats/by-hour`, `GET /api/stats/by-category`, `GET /api/stats/false-alarms` | Todos autenticados |
+
+---
+
+## 🧪 Pruebas Automatizadas
 
 ```powershell
-.\venv\Scripts\pytest -v
+npm run test
 ```
+La suite verifica 47 casos automatizados cubriendo:
+- Integridad de las 12 tablas Vigía, 10 enums, claves foráneas y restricciones (`chk_cameras_fps`).
+- Autenticación JWT con `email` y roles `admin`, `operator`, `auditor`.
+- CRUD de zonas, cámaras, enmascaramiento de credenciales RTSP y stream MP4 de prueba.
+- Pipeline YOLOv8n + MediaPipe Pose + detectores de caídas, inmovilidad, movimientos bruscos, gestos de auxilio y violencia.
+- Exclusión de `system_test` en las vistas estadísticas `v_incidents_by_hour`, `v_incidents_by_category` y `v_false_alarm_percentage`.
+
+---
+
+## ⚠️ Limitaciones y Funcionalidades Pendientes
+
+1. **Tablas creadas pendientes de routers REST dedicados**: Las tablas `terms_and_conditions`, `terms_acceptances`, `sirens`, `incidents` (silenciado/revisión), `evidence` (almacenamiento forense automático), `emergency_contacts`, `notifications` (despacho SMTP) y `protocols` ya existen en PostgreSQL y SQLAlchemy, quedando listas para implementar sus endpoints y servicios en las siguientes iteraciones.
+2. **Clasificación definitiva de violencia/armas**: `ViolenceDetector` incluye la interfaz `IViolenceActionModel` y heurística experimental; la detección validada de `PHYSICAL_ASSAULT`, `ARMED_ASSAULT` y `WEAPON_DETECTED` requiere integrar pesos entrenados específicos.
+3. **Soporte MP4 vs enum `video_source_type`**: Para respetar estrictamente el enum (`webcam`, `rtsp`) del DBML, la reproducción de MP4 de prueba se ejecuta en memoria vía `/api/cameras/test-mp4/*` y `/api/ai/analyze-video` sin persistir `mp4` en la tabla `cameras`.

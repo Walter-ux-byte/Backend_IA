@@ -1,81 +1,85 @@
 """
-Enumeraciones estandarizadas del sistema para roles, estados, prioridades y tipos.
+Enumeraciones estandarizadas del sistema Vigía según database/vigia.dbml.
+Define los 10 enums exactos de PostgreSQL.
 """
 from enum import Enum
+from sqlalchemy import Enum as SQLEnum
 
 
-class RolUsuario(str, Enum):
-    """RF-16: Roles de usuario del sistema."""
-    ADMINISTRADOR = "ADMINISTRADOR"
-    SEGURIDAD = "SEGURIDAD"
-    SUPERVISOR = "SUPERVISOR"
+def pg_enum(enum_cls, name: str) -> SQLEnum:
+    """Crea un tipo Enum de SQLAlchemy usando los valores en minúsculas del DBML."""
+    return SQLEnum(
+        enum_cls,
+        name=name,
+        values_callable=lambda obj: [e.value for e in obj],
+    )
 
 
-class EstadoCamara(str, Enum):
-    """RF-19: Estados de conexión de cámaras."""
-    CONECTADA = "Conectada"
-    DESCONECTADA = "Desconectada"
-    ERROR = "Error"
-    RECONECTANDO = "Reconectando"
+class UserRole(str, Enum):
+    """Roles de acceso de los usuarios en la plataforma (RF-21)."""
+    ADMIN = "admin"
+    OPERATOR = "operator"
+    AUDITOR = "auditor"
 
 
-class TipoFuenteCamara(str, Enum):
-    """Fuentes de video soportadas."""
-    WEBCAM = "WEBCAM"
-    MP4 = "MP4"
-    RTSP = "RTSP"
+class UserStatus(str, Enum):
+    """Estado operativo de la cuenta de usuario (borrado lógico)."""
+    ACTIVE = "active"
+    INACTIVE = "inactive"
 
 
-class TipoIncidente(str, Enum):
-    """RF-15: Clasificación de incidentes detectados."""
-    CAIDA = "Caída"
-    POSIBLE_AGRESION = "Posible agresión"
-    MOVIMIENTO_BRUSCO = "Movimiento brusco"
-    PERSONA_INMOVIL = "Persona inmóvil"
-    POSIBLE_SOLICITUD_AUXILIO = "Posible solicitud de auxilio"
-    OTRO_EVENTO_SOSPECHOSO = "Otro evento sospechoso"
+class VideoSourceType(str, Enum):
+    """Tipo de fuente de entrada de video para cámaras monitoreadas (RF-04)."""
+    WEBCAM = "webcam"
+    RTSP = "rtsp"
 
 
-class NivelRiesgo(str, Enum):
-    """Niveles de gravedad del incidente."""
-    BAJO = "BAJO"
-    MEDIO = "MEDIO"
-    ALTO = "ALTO"
-    CRITICO = "CRITICO"
+class HardwareConnectionType(str, Enum):
+    """Tipo de interfaz física o inalámbrica para comunicación con Arduino (RF-08)."""
+    SERIAL = "serial"
+    BLUETOOTH = "bluetooth"
 
 
-class EstadoIncidente(str, Enum):
-    """RF-11 / RF-18: Ciclo de atención del incidente."""
-    PENDIENTE = "PENDIENTE"
-    EN_REVISION = "EN_REVISION"
-    CONFIRMADO = "CONFIRMADO"
-    DESCARTADO = "DESCARTADO"
-    CERRADO = "CERRADO"
+class ConnectionStatus(str, Enum):
+    """Estado operativo en vivo de cámaras y sirenas en el dashboard (RNF-08, RNF-09, RNF-13)."""
+    ONLINE = "online"
+    RECONNECTING = "reconnecting"
+    DISCONNECTED = "disconnected"
 
 
-class PrioridadAlerta(str, Enum):
-    """Prioridad para emisión de alertas."""
-    BAJA = "BAJA"
-    MEDIA = "MEDIA"
-    ALTA = "ALTA"
-    CRITICA = "CRITICA"
+class SeverityLevel(str, Enum):
+    """Nivel de gravedad asignado a cada categoría de incidente (RF-19)."""
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
 
 
-class EstadoAlerta(str, Enum):
-    """RF-14: Ciclo de vida de una alerta."""
-    ACTIVA = "ACTIVA"
-    CONFIRMADA = "CONFIRMADA"
-    DESCARTADA = "DESCARTADA"
-    CERRADA = "CERRADA"
+class ReviewStatus(str, Enum):
+    """Estado de revisión humana de un incidente confirmado por la IA (RF-20)."""
+    PENDING = "pending"
+    CONFIRMED = "confirmed"
+    FALSE_POSITIVE = "false_positive"
+    SYSTEM_TEST = "system_test"
 
 
-class TipoEvidencia(str, Enum):
-    """RF-12: Formato de archivo de evidencias almacenadas."""
-    IMAGEN = "IMAGEN"
-    VIDEO = "VIDEO"
+class EvidenceType(str, Enum):
+    """Tipo de archivo forense almacenado como evidencia de un incidente (RF-06)."""
+    IMAGE = "image"
+    VIDEO = "video"
+    AUDIO = "audio"
 
 
-class CanalNotificacion(str, Enum):
-    """RF-09: Canales de emisión de notificaciones."""
-    WEBSOCKET = "WEBSOCKET"
-    EMAIL = "EMAIL"
+class ContactType(str, Enum):
+    """Clasificación de los contactos de emergencia registrados (RF-14)."""
+    POLICE = "police"
+    MEDICAL_BRIGADE = "medical_brigade"
+    EXECUTIVE = "executive"
+    GUARD = "guard"
+    OTHER = "other"
+
+
+class NotificationStatus(str, Enum):
+    """Resultado del despacho de una notificación por correo electrónico (RF-10)."""
+    SENT = "sent"
+    FAILED = "failed"

@@ -1,58 +1,48 @@
 """
-Pruebas automatizadas de Administración de Usuarios y Roles RBAC (Fase 3).
-Cubre: Creación, lectura, actualización, eliminación lógica y restricción de permisos.
+Pruebas automatizadas de Administración de Usuarios y Roles RBAC en Vigía (admin, operator, auditor).
 """
 import pytest
 from app.core.security import get_password_hash
 from app.models.user import User
-from app.models.enums import RolUsuario
+from app.models.enums import UserRole, UserStatus
 
 
 @pytest.fixture(autouse=True)
 def seed_users_data(db):
-    """Siembra los usuarios base con diferentes roles."""
-    if not db.query(User).filter(User.usuario == "super_admin").first():
+    if not db.query(User).filter(User.email == "superadmin@example.com").first():
         admin = User(
-            nombre="Super",
-            apellido="Admin",
-            correo="superadmin@example.com",
-            usuario="super_admin",
+            name="Super Admin",
+            email="superadmin@example.com",
             password_hash=get_password_hash("AdminPass123*"),
-            rol=RolUsuario.ADMINISTRADOR,
-            activo=True
+            role=UserRole.ADMIN,
+            status=UserStatus.ACTIVE,
         )
-        supervisor = User(
-            nombre="Laura",
-            apellido="Supervisor",
-            correo="laura@example.com",
-            usuario="laura_sup",
-            password_hash=get_password_hash("SupPass123*"),
-            rol=RolUsuario.SUPERVISOR,
-            activo=True
+        auditor = User(
+            name="Laura Auditor",
+            email="laura@example.com",
+            password_hash=get_password_hash("AudPass123*"),
+            role=UserRole.AUDITOR,
+            status=UserStatus.ACTIVE,
         )
-        seguridad = User(
-            nombre="Pedro",
-            apellido="Guardia",
-            correo="pedro@example.com",
-            usuario="pedro_guardia",
-            password_hash=get_password_hash("GuardiaPass123*"),
-            rol=RolUsuario.SEGURIDAD,
-            activo=True
+        operator = User(
+            name="Pedro Operador",
+            email="pedro@example.com",
+            password_hash=get_password_hash("OpPass123*"),
+            role=UserRole.OPERATOR,
+            status=UserStatus.ACTIVE,
         )
-        db.add_all([admin, supervisor, seguridad])
+        db.add_all([admin, auditor, operator])
         db.commit()
 
 
-def get_token_for(client, username: str, password: str) -> str:
-    """Helper para obtener token de autenticación."""
-    res = client.post("/api/auth/login", json={"username": username, "password": password})
+def get_token_for(client, email: str, password: str) -> str:
+    res = client.post("/api/auth/login", json={"email": email, "password": password})
     assert res.status_code == 200
     return res.json()["access_token"]
 
 
 def test_list_users_as_admin(client):
-    """Valida que ADMINISTRADOR pueda listar usuarios."""
-    token = get_token_for(client, "super_admin", "AdminPass123*")
+    token = get_token_for(client, "superadmin@example.com", "AdminPass123*")
     res = client.get("/api/users", headers={"Authorization": f"Bearer {token}"})
     assert res.status_code == 200
     data = res.json()
@@ -60,115 +50,99 @@ def test_list_users_as_admin(client):
     assert data["total"] >= 3
 
 
-def test_list_users_as_supervisor(client):
-    """Valida que SUPERVISOR pueda listar usuarios."""
-    token = get_token_for(client, "laura_sup", "SupPass123*")
+def test_list_users_as_auditor(client):
+    token = get_token_for(client, "laura@example.com", "AudPass123*")
     res = client.get("/api/users", headers={"Authorization": f"Bearer {token}"})
     assert res.status_code == 200
 
 
-def test_list_users_as_seguridad_forbidden(client):
-    """Valida que SEGURIDAD NO pueda listar usuarios (403 Forbidden)."""
-    token = get_token_for(client, "pedro_guardia", "GuardiaPass123*")
+def test_list_users_as_operator_forbidden(client):
+    token = get_token_for(client, "pedro@example.com", "OpPass123*")
     res = client.get("/api/users", headers={"Authorization": f"Bearer {token}"})
     assert res.status_code == 403
     assert "permisos insuficientes" in res.json()["detail"].lower()
 
 
 def test_create_user_as_admin(client):
-    """Valida creación de usuario por ADMINISTRADOR (201)."""
-    token = get_token_for(client, "super_admin", "AdminPass123*")
-    new_user_data = {
-        "nombre": "Ana",
-        "apellido": "Gómez",
-        "correo": "ana.gomez@example.com",
-        "usuario": "anagomez",
-        "password": "PasswordSeguro2026*",
-        "rol": "SEGURIDAD",
-        "activo": True
-    }
-    res = client.post(
-        "/api/users",
-        headers={"Authorization": f"Bearer {token}"},
-        json=new_user_data
-    )
-    assert res.status_code == 201
-    created = res.json()
-    assert created["usuario"] == "anagomez"
-    assert created["rol"] == "SEGURIDAD"
-
-
-def test_create_user_duplicate_username_fails(client):
-    """Valida que no se permitan usernames repetidos (400)."""
-    token = get_token_for(client, "super_admin", "AdminPass123*")
+    token = get_token_for(client, "superadmin@example.com", "AdminPass123*")
     res = client.post(
         "/api/users",
         headers={"Authorization": f"Bearer {token}"},
         json={
-            "nombre": "Duplicado",
-            "apellido": "Test",
-            "correo": "otrocorreo@example.com",
-            "usuario": "anagomez",  # Ya existe
+            "name": "Ana Gómez",
+            "email": "ana.gomez@example.com",
             "password": "PasswordSeguro2026*",
-            "rol": "SEGURIDAD"
-        }
+            "role": "operator",
+            "status": "active",
+        },
+    )
+    assert res.status_code == 201
+    created = res.json()
+    assert created["email"] == "ana.gomez@example.com"
+    assert created["role"] == "operator"
+
+
+def test_create_user_duplicate_email_fails(client):
+    token = get_token_for(client, "superadmin@example.com", "AdminPass123*")
+    res = client.post(
+        "/api/users",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "name": "Duplicado Test",
+            "email": "ana.gomez@example.com",
+            "password": "PasswordSeguro2026*",
+            "role": "operator",
+        },
     )
     assert res.status_code == 400
     assert "ya se encuentra registrado" in res.json()["detail"].lower()
 
 
-def test_create_user_as_supervisor_forbidden(client):
-    """Valida que SUPERVISOR no tenga permiso de crear usuarios (403)."""
-    token = get_token_for(client, "laura_sup", "SupPass123*")
+def test_create_user_as_auditor_forbidden(client):
+    token = get_token_for(client, "laura@example.com", "AudPass123*")
     res = client.post(
         "/api/users",
         headers={"Authorization": f"Bearer {token}"},
         json={
-            "nombre": "Test",
-            "apellido": "User",
-            "correo": "testuser@example.com",
-            "usuario": "testuser",
+            "name": "Test User",
+            "email": "testuser@example.com",
             "password": "PasswordSeguro2026*",
-            "rol": "SEGURIDAD"
-        }
+            "role": "operator",
+        },
     )
     assert res.status_code == 403
 
 
 def test_update_user_as_admin(client):
-    """Valida modificación de usuario por ADMINISTRADOR."""
-    token = get_token_for(client, "super_admin", "AdminPass123*")
-    list_res = client.get("/api/users?rol=SEGURIDAD", headers={"Authorization": f"Bearer {token}"})
-    ana = next(u for u in list_res.json()["items"] if u["usuario"] == "anagomez")
+    token = get_token_for(client, "superadmin@example.com", "AdminPass123*")
+    list_res = client.get("/api/users?role=operator", headers={"Authorization": f"Bearer {token}"})
+    ana = next(u for u in list_res.json()["items"] if u["email"] == "ana.gomez@example.com")
 
     update_res = client.put(
         f"/api/users/{ana['id']}",
         headers={"Authorization": f"Bearer {token}"},
-        json={"nombre": "Ana María", "apellido": "Gómez Silva"}
+        json={"name": "Ana María Gómez Silva"},
     )
     assert update_res.status_code == 200
-    assert update_res.json()["nombre"] == "Ana María"
-    assert update_res.json()["apellido"] == "Gómez Silva"
+    assert update_res.json()["name"] == "Ana María Gómez Silva"
 
 
 def test_delete_user_soft_delete(client):
-    """Valida eliminación lógica (activo = False) por ADMINISTRADOR."""
-    token = get_token_for(client, "super_admin", "AdminPass123*")
+    token = get_token_for(client, "superadmin@example.com", "AdminPass123*")
     list_res = client.get("/api/users", headers={"Authorization": f"Bearer {token}"})
-    ana = next(u for u in list_res.json()["items"] if u["usuario"] == "anagomez")
+    ana = next(u for u in list_res.json()["items"] if u["email"] == "ana.gomez@example.com")
 
     del_res = client.delete(f"/api/users/{ana['id']}", headers={"Authorization": f"Bearer {token}"})
     assert del_res.status_code == 200
-    assert del_res.json()["activo"] is False
+    assert del_res.json()["status"] == "inactive"
+    assert del_res.json()["deleted_at"] is not None
 
-    # Verificar que el usuario desactivado ya no puede iniciar sesión (403)
-    login_try = client.post("/api/auth/login", json={"username": "anagomez", "password": "PasswordSeguro2026*"})
+    login_try = client.post("/api/auth/login", json={"email": "ana.gomez@example.com", "password": "PasswordSeguro2026*"})
     assert login_try.status_code == 403
 
 
 def test_admin_cannot_delete_himself(client):
-    """Valida que un administrador no pueda desactivarse a sí mismo (400)."""
-    token = get_token_for(client, "super_admin", "AdminPass123*")
+    token = get_token_for(client, "superadmin@example.com", "AdminPass123*")
     me_res = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
     my_id = me_res.json()["id"]
 

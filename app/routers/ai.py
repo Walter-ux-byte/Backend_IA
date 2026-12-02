@@ -4,16 +4,17 @@ RF-02, RF-03, RF-04, RF-05, RF-06, RF-07.
 """
 from typing import List, Optional
 import os
+import time
 import shutil
 import cv2
 import numpy as np
-from fastapi import APIRouter, Depends, UploadFile, File, Form, Query, Request, status, HTTPException
+from fastapi import APIRouter, Depends, UploadFile, File, Form, Query, status, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.dependencies.auth import get_current_active_user, require_roles
 from app.models.user import User
-from app.models.enums import RolUsuario
+from app.models.enums import UserRole
 from app.schemas.ai import FrameAnalysisResult, AIStatusResponse, AIModelInfo
 from app.ai.pipeline import ai_pipeline
 from app.cameras.camera_manager import camera_manager
@@ -253,7 +254,7 @@ async def analyze_video(
 )
 def enable_camera_ai(
     camera_id: int,
-    current_user: User = Depends(require_roles([RolUsuario.ADMINISTRADOR, RolUsuario.SEGURIDAD])),
+    current_user: User = Depends(require_roles([UserRole.ADMIN, UserRole.OPERATOR])),
     db: Session = Depends(get_db)
 ):
     CameraService(db).get_by_id(camera_id)
@@ -277,7 +278,7 @@ def enable_camera_ai(
 )
 def disable_camera_ai(
     camera_id: int,
-    current_user: User = Depends(require_roles([RolUsuario.ADMINISTRADOR, RolUsuario.SEGURIDAD])),
+    current_user: User = Depends(require_roles([UserRole.ADMIN, UserRole.OPERATOR])),
     db: Session = Depends(get_db)
 ):
     CameraService(db).get_by_id(camera_id)

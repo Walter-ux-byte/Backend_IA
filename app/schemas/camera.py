@@ -1,30 +1,29 @@
 """
-Esquemas Pydantic para la gestión y monitoreo de Cámaras.
-RF-01: Registro y administración de cámaras.
-RF-19: Estados de cámara y telemetría.
+Esquemas Pydantic para la gestión y monitoreo de Cámaras en Vigía.
+Fiel a la tabla `cameras` de database/vigia.dbml.
 """
 from datetime import datetime
 from typing import Optional, List
 import re
-from pydantic import BaseModel, Field, field_validator, ConfigDict
-from app.models.enums import EstadoCamara, TipoFuenteCamara
+from pydantic import BaseModel, Field, ConfigDict
+from app.models.enums import VideoSourceType, ConnectionStatus
 
 
 def mask_rtsp_credentials(url: str) -> str:
-    """Enmascara contraseñas en URLs RTSP para seguridad (ej. rtsp://user:***@host)."""
+    """Enmascara contraseñas en URLs RTSP para seguridad (ej. rtsp://user:******@host)."""
     if "rtsp://" in url and "@" in url:
         return re.sub(r"://([^:@]+):([^@]+)@", r"://\1:******@", url)
     return url
 
 
 class CameraBase(BaseModel):
-    nombre: str = Field(..., min_length=2, max_length=100, examples=["Cámara Pasillo Central"])
-    ubicacion: str = Field(..., min_length=2, max_length=150, examples=["Pabellón A - Piso 1"])
-    rtsp_url: str = Field(..., min_length=1, max_length=500, description="URL RTSP, ruta de archivo MP4 o índice de Webcam ('0')", examples=["0"])
-    tipo_fuente: TipoFuenteCamara = Field(default=TipoFuenteCamara.RTSP, examples=[TipoFuenteCamara.WEBCAM])
-    fps: int = Field(default=25, ge=1, le=60, description="Cuadros por segundo objetivo", examples=[25])
-    resolucion: Optional[str] = Field(default="1280x720", max_length=20, examples=["1280x720"])
-    activa: bool = Field(default=True)
+    zone_id: int = Field(..., ge=1, description="ID de la zona física a la que pertenece la cámara", examples=[1])
+    name: str = Field(..., min_length=2, max_length=100, examples=["CAM-01 Patio"])
+    source_type: VideoSourceType = Field(..., description="Tipo de entrada: webcam o rtsp", examples=[VideoSourceType.WEBCAM])
+    source: str = Field(..., min_length=1, max_length=500, description="Índice webcam ('0') o URL RTSP", examples=["0"])
+    fps: int = Field(default=15, ge=15, le=30, description="Tasa de FPS configurada (15 a 30)", examples=[15])
+    captures_audio: bool = Field(default=False, description="Indica si captura audio ambiental")
+    is_active: bool = Field(default=True)
 
 
 class CameraCreate(CameraBase):
@@ -32,36 +31,37 @@ class CameraCreate(CameraBase):
 
 
 class CameraUpdate(BaseModel):
-    nombre: Optional[str] = Field(None, min_length=2, max_length=100)
-    ubicacion: Optional[str] = Field(None, min_length=2, max_length=150)
-    rtsp_url: Optional[str] = Field(None, min_length=1, max_length=500)
-    tipo_fuente: Optional[TipoFuenteCamara] = None
-    fps: Optional[int] = Field(None, ge=1, le=60)
-    resolucion: Optional[str] = Field(None, max_length=20)
-    activa: Optional[bool] = None
+    zone_id: Optional[int] = Field(None, ge=1)
+    name: Optional[str] = Field(None, min_length=2, max_length=100)
+    source_type: Optional[VideoSourceType] = None
+    source: Optional[str] = Field(None, min_length=1, max_length=500)
+    fps: Optional[int] = Field(None, ge=15, le=30)
+    captures_audio: Optional[bool] = None
+    is_active: Optional[bool] = None
 
 
 class CameraResponse(BaseModel):
     id: int
-    nombre: str
-    ubicacion: str
-    rtsp_url: str
-    tipo_fuente: TipoFuenteCamara
-    estado: EstadoCamara
-    activa: bool
+    zone_id: int
+    name: str
+    source_type: VideoSourceType
+    source: str
     fps: int
-    resolucion: Optional[str] = None
-    fecha_registro: datetime
-    fecha_actualizacion: Optional[datetime] = None
+    captures_audio: bool
+    status: ConnectionStatus
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+    deleted_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
 
 
 class CameraStatusResponse(BaseModel):
     id: int
-    nombre: str
-    estado: EstadoCamara
-    activa: bool
+    name: str
+    status: ConnectionStatus
+    is_active: bool
     fps_actual: float
     latencia_ms: float
     frames_procesados: int
@@ -76,3 +76,8 @@ class CameraListResponse(BaseModel):
     page: int
     size: int
     pages: int
+
+
+class MP4TestStreamRequest(BaseModel):
+    video_path: str = Field(..., min_length=1, examples=["tests/test_video.mp4"])
+    fps: int = Field(default=15, ge=15, le=30)

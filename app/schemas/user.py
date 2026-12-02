@@ -1,28 +1,18 @@
 """
-Esquemas Pydantic para la gestión de Usuarios.
-RF-16: CRUD de usuarios con validaciones de tipo, longitud y formato.
+Esquemas Pydantic para la gestión de Usuarios en Vigía.
+Campos fieles a tabla `users`: id, name, email, role, status, created_at, updated_at, deleted_at.
 """
 from datetime import datetime
 from typing import Optional, List
-from pydantic import BaseModel, EmailStr, Field, field_validator, ConfigDict
-from app.models.enums import RolUsuario
+from pydantic import BaseModel, EmailStr, Field, ConfigDict
+from app.models.enums import UserRole, UserStatus
 
 
 class UserBase(BaseModel):
-    nombre: str = Field(..., min_length=2, max_length=100, examples=["Juan"])
-    apellido: str = Field(..., min_length=2, max_length=100, examples=["Pérez"])
-    correo: EmailStr = Field(..., examples=["juan.perez@seguridad.local"])
-    usuario: str = Field(..., min_length=3, max_length=50, examples=["jperez"])
-    rol: RolUsuario = Field(default=RolUsuario.SEGURIDAD, examples=[RolUsuario.SEGURIDAD])
-    activo: bool = Field(default=True)
-
-    @field_validator("usuario")
-    @classmethod
-    def validate_username(cls, v: str) -> str:
-        clean = v.strip().lower()
-        if not clean.isalnum() and "_" not in clean and "-" not in clean:
-            raise ValueError("El nombre de usuario solo puede contener letras, números, guiones y guiones bajos.")
-        return clean
+    name: str = Field(..., min_length=2, max_length=100, examples=["Juan Pérez"])
+    email: EmailStr = Field(..., examples=["juan.perez@example.com"])
+    role: UserRole = Field(default=UserRole.OPERATOR, examples=[UserRole.OPERATOR])
+    status: UserStatus = Field(default=UserStatus.ACTIVE, examples=[UserStatus.ACTIVE])
 
 
 class UserCreate(UserBase):
@@ -30,23 +20,22 @@ class UserCreate(UserBase):
 
 
 class UserUpdate(BaseModel):
-    nombre: Optional[str] = Field(None, min_length=2, max_length=100)
-    apellido: Optional[str] = Field(None, min_length=2, max_length=100)
-    correo: Optional[EmailStr] = None
-    rol: Optional[RolUsuario] = None
-    activo: Optional[bool] = None
+    name: Optional[str] = Field(None, min_length=2, max_length=100)
+    email: Optional[EmailStr] = None
+    role: Optional[UserRole] = None
+    status: Optional[UserStatus] = None
     password: Optional[str] = Field(None, min_length=6, max_length=100)
 
 
 class UserResponse(BaseModel):
     id: int
-    nombre: str
-    apellido: str
-    correo: str
-    usuario: str
-    rol: RolUsuario
-    activo: bool
-    fecha_creacion: datetime
+    name: str
+    email: str
+    role: UserRole
+    status: UserStatus
+    created_at: datetime
+    updated_at: datetime
+    deleted_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
 

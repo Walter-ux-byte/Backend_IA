@@ -1,7 +1,6 @@
 """
 Dependencias de Autenticación, Verificación de Tokens y Autorización Basada en Roles (RBAC).
-RF-16: Control de acceso según roles ADMINISTRADOR, SEGURIDAD y SUPERVISOR.
-RF-17: Protección de rutas con JWT.
+Vigía RF-21 / RNF-11: Roles admin, operator, auditor y protección JWT.
 """
 from typing import List, Optional
 import jwt
@@ -12,10 +11,9 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.security import decode_token, is_token_revoked
 from app.models.user import User
-from app.models.enums import RolUsuario
+from app.models.enums import UserRole, UserStatus
 from app.repositories.user_repository import UserRepository
 
-# Esquema OAuth2 configurado para Swagger UI (apunta a /api/auth/login)
 oauth2_scheme = OAuth2PasswordBearer(
     tokenUrl="/api/auth/login",
     auto_error=False
@@ -28,7 +26,7 @@ def get_current_user(
 ) -> User:
     """
     Extrae, valida y decodifica el token JWT Bearer.
-    Recupera el usuario correspondiente desde la base de datos.
+    Recupera el usuario correspondiente desde PostgreSQL.
     """
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -52,8 +50,7 @@ def get_current_user(
 
     try:
         payload = decode_token(token)
-        token_type = payload.get("type")
-        if token_type != "access":
+        if payload.get("type") != "access":
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Tipo de token inválido. Se requiere un token de acceso.",
@@ -71,8 +68,7 @@ def get_current_user(
     except jwt.PyJWTError:
         raise credentials_exception
 
-    repo = UserRepository(db)
-    user = repo.get_by_id(user_id)
+    user = UserRepository(db).get_by_id(user_id)
     if user is None:
         raise credentials_exception
 
@@ -82,10 +78,8 @@ def get_current_user(
 def get_current_active_user(
     current_user: User = Depends(get_current_user)
 ) -> User:
-    """
-    Verifica que el usuario autenticado no haya sido desactivado (eliminación lógica).
-    """
-    if not current_user.activo:
+    """Verifica que la cuenta esté activa (status == 'active' y deleted_at IS NULL)."""
+    if current_user.status != UserStatus.ACTIVE or current_user.deleted_at is not None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="La cuenta de usuario se encuentra desactivada. Contacte al administrador.",
@@ -93,17 +87,14 @@ def get_current_active_user(
     return current_user
 
 
-def require_roles(allowed_roles: List[RolUsuario]):
-    """
-    Fábrica de dependencias para Autorización Basada en Roles (RBAC).
-    Verifica si el rol del usuario actual está dentro de los roles autorizados.
-    """
+def require_roles(allowed_roles: List[UserRole]):
+    """Fábrica de dependencias RBAC para validar roles autorizados (admin, operator, auditor)."""
     def role_checker(current_user: User = Depends(get_current_active_user)) -> User:
-        if current_user.rol not in allowed_roles:
-            roles_permitidos_str = ", ".join([r.value for r in allowed_roles])
+        if current_user.role not in allowed_roles:
+            roles_str = ", ".join([r.value for r in allowed_roles])
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Permisos insuficientes. Se requiere rol: [{roles_permitidos_str}]. Su rol actual es: '{current_user.rol.value}'."
+                detail=f"Permisos insuficientes. Se requiere rol: [{roles_str}]. Su rol actual es: '{current_user.role.value}'."
             )
         return current_user
 

@@ -1,28 +1,25 @@
 """
-Modelo ORM para la tabla de Evidencias.
-RF-12: Almacenamiento seguro de capturas y clips asociados a incidentes.
-RNF-04: Control de acceso, rutas seguras e integridad con hash SHA-256.
+Modelo ORM para la tabla evidence del módulo incidents_and_evidence (Vigía).
+Evidencia forense privada asociada a incidentes (RF-06, RNF-10, RNF-12).
 """
-from sqlalchemy import Column, Integer, String, BigInteger, DateTime, ForeignKey, Enum as SQLEnum
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
+
 from app.core.database import Base
-from app.models.enums import TipoEvidencia
+from app.models.enums import EvidenceType, pg_enum
 
 
 class Evidence(Base):
-    __tablename__ = "evidencias"
+    __tablename__ = "evidence"
 
-    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
-    incidente_id = Column(Integer, ForeignKey("incidentes.id", ondelete="CASCADE"), nullable=False, index=True)
-    tipo_archivo = Column(SQLEnum(TipoEvidencia), nullable=False)
-    ruta_archivo = Column(String(500), nullable=False)
-    tamano_bytes = Column(BigInteger, nullable=True)
-    hash_sha256 = Column(String(64), nullable=True)
-    fecha_creacion = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    incident_id = Column(Integer, ForeignKey("incidents.id", ondelete="RESTRICT"), nullable=False)
+    type = Column(pg_enum(EvidenceType, "evidence_type"), nullable=False)
+    file_path = Column(String(500), nullable=False, unique=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
-    # Relaciones
-    incidente = relationship("Incident", back_populates="evidencias")
+    incident = relationship("Incident", back_populates="evidences")
 
     def __repr__(self) -> str:
-        return f"<Evidence(id={self.id}, tipo='{self.tipo_archivo}', ruta='{self.ruta_archivo}')>"
+        return f"<Evidence(id={self.id}, incident_id={self.incident_id}, type='{self.type.value}')>"

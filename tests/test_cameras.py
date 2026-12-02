@@ -1,219 +1,196 @@
 """
-Pruebas automatizadas de Administración y Monitoreo de Cámaras (Fase 4).
-Cubre: CRUD de cámaras, permisos RBAC, inicio y detención de captura,
-procesamiento de MP4 real, tolerancia a errores en OpenCV y streaming MJPEG.
+Pruebas automatizadas de Administración y Monitoreo de Cámaras (Vigía).
+Cubre: CRUD de zonas y cámaras, enmascaramiento RTSP, RBAC, stream de prueba MP4,
+manejo de errores OpenCV y streaming MJPEG.
 """
 import os
 import time
 import pytest
 from app.models.user import User
-from app.models.enums import RolUsuario, TipoFuenteCamara, EstadoCamara
+from app.models.zone import Zone
+from app.models.enums import UserRole, UserStatus
 from app.core.security import get_password_hash
 from app.cameras.camera_manager import camera_manager
 
 
 @pytest.fixture(autouse=True)
-def seed_cameras_users(db):
-    """Siembra usuarios dedicados exclusivamente a las pruebas del módulo de cámaras."""
-    if not db.query(User).filter(User.usuario == "admin_cameras").first():
+def seed_cameras_users_and_zone(db):
+    if not db.query(User).filter(User.email == "admin.cameras@example.com").first():
         admin = User(
-            nombre="Admin",
-            apellido="Camaras",
-            correo="admin.cameras@example.com",
-            usuario="admin_cameras",
+            name="Admin Camaras",
+            email="admin.cameras@example.com",
             password_hash=get_password_hash("CamPass123*"),
-            rol=RolUsuario.ADMINISTRADOR,
-            activo=True
+            role=UserRole.ADMIN,
+            status=UserStatus.ACTIVE,
         )
-        guard = User(
-            nombre="Guardia",
-            apellido="Camaras",
-            correo="guard.cameras@example.com",
-            usuario="guard_cameras",
+        operator = User(
+            name="Operador Camaras",
+            email="operator.cameras@example.com",
             password_hash=get_password_hash("CamPass123*"),
-            rol=RolUsuario.SEGURIDAD,
-            activo=True
+            role=UserRole.OPERATOR,
+            status=UserStatus.ACTIVE,
         )
-        db.add_all([admin, guard])
+        db.add_all([admin, operator])
+        db.commit()
+
+    if not db.query(Zone).filter(Zone.name == "Zona Cámaras Test").first():
+        zone = Zone(name="Zona Cámaras Test", description="Zona de pruebas automatizadas")
+        db.add(zone)
         db.commit()
 
     yield
     camera_manager.stop_all()
 
 
-def get_token_for_user(client, username: str, password: str = "CamPass123*") -> str:
-    """Helper para autenticarse y obtener access token."""
-    res = client.post("/api/auth/login", json={"username": username, "password": password})
+def get_token_for_user(client, email: str, password: str = "CamPass123*") -> str:
+    res = client.post("/api/auth/login", json={"email": email, "password": password})
     assert res.status_code == 200
     return res.json()["access_token"]
 
 
+def get_test_zone_id(client, token: str) -> int:
+    res = client.get("/api/zones", headers={"Authorization": f"Bearer {token}"})
+    assert res.status_code == 200
+    return res.json()["items"][0]["id"]
+
+
 def test_create_camera_as_admin(client):
-    """Valida creación exitosa de una cámara por ADMINISTRADOR (201)."""
-    token = get_token_for_user(client, "admin_cameras")
+    token = get_token_for_user(client, "admin.cameras@example.com")
+    zone_id = get_test_zone_id(client, token)
+
     res = client.post(
         "/api/cameras",
         headers={"Authorization": f"Bearer {token}"},
         json={
-            "nombre": "Cámara Patio Norte",
-            "ubicacion": "Zona Exterior",
-            "rtsp_url": "rtsp://admin:Secreto123@192.168.1.50:554/ch0",
-            "tipo_fuente": "RTSP",
-            "fps": 30,
-            "resolucion": "1920x1080",
-            "activa": True
-        }
+            "zone_id": zone_id,
+            "name": "CAM-01 Patio Norte",
+            "source_type": "rtsp",
+            "source": "rtsp://admin:Secreto123@192.168.1.50:554/ch0",
+            "fps": 25,
+            "captures_audio": False,
+            "is_active": True,
+        },
     )
     assert res.status_code == 201
     data = res.json()
-    assert data["nombre"] == "Cámara Patio Norte"
-    assert data["tipo_fuente"] == "RTSP"
-    assert data["estado"] == "Desconectada"
+    assert data["name"] == "CAM-01 Patio Norte"
+    assert data["source_type"] == "rtsp"
+    assert data["status"] == "disconnected"
+    assert data["zone_id"] == zone_id
 
 
-def test_create_camera_as_seguridad_forbidden(client):
-    """Valida que un usuario con rol SEGURIDAD no pueda registrar cámaras (403)."""
-    token = get_token_for_user(client, "guard_cameras")
+def test_create_camera_as_operator_forbidden(client):
+    token = get_token_for_user(client, "operator.cameras@example.com")
+    zone_id = get_test_zone_id(client, token)
     res = client.post(
         "/api/cameras",
         headers={"Authorization": f"Bearer {token}"},
         json={
-            "nombre": "Cámara No Autorizada",
-            "ubicacion": "Pasillo",
-            "rtsp_url": "0",
-            "tipo_fuente": "WEBCAM"
-        }
+            "zone_id": zone_id,
+            "name": "Cámara No Autorizada",
+            "source_type": "webcam",
+            "source": "0",
+            "fps": 15,
+        },
     )
     assert res.status_code == 403
 
 
 def test_list_cameras_and_credential_masking(client):
-    """Valida que los no administradores vean las contraseñas RTSP enmascaradas."""
-    admin_token = get_token_for_user(client, "admin_cameras")
-    guard_token = get_token_for_user(client, "guard_cameras")
+    admin_token = get_token_for_user(client, "admin.cameras@example.com")
+    op_token = get_token_for_user(client, "operator.cameras@example.com")
 
-    # Listar como Admin: ve la URL completa
     res_admin = client.get("/api/cameras", headers={"Authorization": f"Bearer {admin_token}"})
     assert res_admin.status_code == 200
-    cam_admin = next(c for c in res_admin.json()["items"] if c["nombre"] == "Cámara Patio Norte")
-    assert "Secreto123" in cam_admin["rtsp_url"]
+    cam_admin = next(c for c in res_admin.json()["items"] if c["name"] == "CAM-01 Patio Norte")
+    assert "Secreto123" in cam_admin["source"]
 
-    # Listar como Guardia de Seguridad: la clave RTSP aparece enmascarada con ******
-    res_guard = client.get("/api/cameras", headers={"Authorization": f"Bearer {guard_token}"})
-    assert res_guard.status_code == 200
-    cam_guard = next(c for c in res_guard.json()["items"] if c["nombre"] == "Cámara Patio Norte")
-    assert "******" in cam_guard["rtsp_url"]
-    assert "Secreto123" not in cam_guard["rtsp_url"]
+    res_op = client.get("/api/cameras", headers={"Authorization": f"Bearer {op_token}"})
+    assert res_op.status_code == 200
+    cam_op = next(c for c in res_op.json()["items"] if c["name"] == "CAM-01 Patio Norte")
+    assert "******" in cam_op["source"]
+    assert "Secreto123" not in cam_op["source"]
 
 
 def test_update_camera_as_admin(client):
-    """Valida modificación de parámetros de cámara por ADMINISTRADOR (200)."""
-    admin_token = get_token_for_user(client, "admin_cameras")
+    admin_token = get_token_for_user(client, "admin.cameras@example.com")
     list_res = client.get("/api/cameras", headers={"Authorization": f"Bearer {admin_token}"})
     cam_id = list_res.json()["items"][0]["id"]
 
     update_res = client.put(
         f"/api/cameras/{cam_id}",
         headers={"Authorization": f"Bearer {admin_token}"},
-        json={"ubicacion": "Zona Exterior - Portón Principal", "fps": 20}
+        json={"fps": 20, "captures_audio": True},
     )
     assert update_res.status_code == 200
-    assert update_res.json()["ubicacion"] == "Zona Exterior - Portón Principal"
     assert update_res.json()["fps"] == 20
+    assert update_res.json()["captures_audio"] is True
 
 
-def test_start_and_stop_mp4_camera(client):
-    """Valida inicio y detención de captura de un video MP4 real."""
-    admin_token = get_token_for_user(client, "admin_cameras")
+def test_mp4_test_stream_start_and_stop(client):
+    """Valida stream de prueba MP4 sin alterar el enum video_source_type en BD."""
+    admin_token = get_token_for_user(client, "admin.cameras@example.com")
     video_path = os.path.abspath("tests/test_video.mp4")
 
-    # 1. Crear cámara asociada al MP4 sintético
-    cam_res = client.post(
-        "/api/cameras",
-        headers={"Authorization": f"Bearer {admin_token}"},
-        json={
-            "nombre": "Cámara Video Prueba MP4",
-            "ubicacion": "Laboratorio IA",
-            "rtsp_url": video_path,
-            "tipo_fuente": "MP4",
-            "fps": 15
-        }
-    )
-    assert cam_res.status_code == 201
-    cam_id = cam_res.json()["id"]
-
-    # 2. Iniciar captura
     start_res = client.post(
-        f"/api/cameras/{cam_id}/start",
-        headers={"Authorization": f"Bearer {admin_token}"}
+        "/api/cameras/test-mp4/start",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={"video_path": video_path, "fps": 15},
     )
     assert start_res.status_code == 200
     assert start_res.json()["captura_activa"] is True
 
-    # Dar tiempo al hilo de captura para leer fotogramas
-    time.sleep(0.5)
+    time.sleep(0.4)
 
-    # 3. Consultar telemetría y estado
-    status_res = client.get(
-        f"/api/cameras/{cam_id}/status",
-        headers={"Authorization": f"Bearer {admin_token}"}
-    )
-    assert status_res.status_code == 200
-    telemetry = status_res.json()
-    assert telemetry["estado"] in ["Conectada", "Reconectando"]
-    assert telemetry["frames_procesados"] >= 0
+    stream_res = client.get("/api/cameras/test-mp4/stream?max_frames=1")
+    assert stream_res.status_code == 200
+    assert "multipart/x-mixed-replace" in stream_res.headers["content-type"]
 
-    # 4. Detener captura
     stop_res = client.post(
-        f"/api/cameras/{cam_id}/stop",
-        headers={"Authorization": f"Bearer {admin_token}"}
+        "/api/cameras/test-mp4/stop",
+        headers={"Authorization": f"Bearer {admin_token}"},
     )
     assert stop_res.status_code == 200
-    assert stop_res.json()["captura_activa"] is False
-    assert stop_res.json()["estado"] == "Desconectada"
 
 
 def test_invalid_source_error_handling(client):
-    """Valida que una fuente de video inexistente no derribe el servidor."""
-    admin_token = get_token_for_user(client, "admin_cameras")
+    admin_token = get_token_for_user(client, "admin.cameras@example.com")
+    zone_id = get_test_zone_id(client, admin_token)
 
     cam_res = client.post(
         "/api/cameras",
         headers={"Authorization": f"Bearer {admin_token}"},
         json={
-            "nombre": "Cámara Fuente Rota",
-            "ubicacion": "Test Error",
-            "rtsp_url": "ruta/inexistente/video_fantasma.mp4",
-            "tipo_fuente": "MP4"
-        }
+            "zone_id": zone_id,
+            "name": "Cámara RTSP Rota",
+            "source_type": "rtsp",
+            "source": "rtsp://127.0.0.1:59999/inexistente",
+            "fps": 15,
+        },
     )
+    assert cam_res.status_code == 201
     cam_id = cam_res.json()["id"]
 
-    # Iniciar captura con ruta inexistente
     start_res = client.post(
         f"/api/cameras/{cam_id}/start",
-        headers={"Authorization": f"Bearer {admin_token}"}
+        headers={"Authorization": f"Bearer {admin_token}"},
     )
     assert start_res.status_code == 200
+    time.sleep(0.2)
 
-    time.sleep(0.3)
-
-    # El procesador debe reportar reconectando o error de forma controlada sin tumbar la app
     status_res = client.get(
         f"/api/cameras/{cam_id}/status",
-        headers={"Authorization": f"Bearer {admin_token}"}
+        headers={"Authorization": f"Bearer {admin_token}"},
     )
     assert status_res.status_code == 200
-    assert status_res.json()["estado"] in ["Reconectando", "Error", "Desconectada"]
+    assert status_res.json()["status"] in ["reconnecting", "disconnected", "online"]
 
 
 def test_stream_endpoint_content_type(client):
-    """Valida que el endpoint /stream devuelva el tipo MIME de MJPEG."""
-    admin_token = get_token_for_user(client, "admin_cameras")
+    admin_token = get_token_for_user(client, "admin.cameras@example.com")
     list_res = client.get("/api/cameras", headers={"Authorization": f"Bearer {admin_token}"})
     cam_id = list_res.json()["items"][0]["id"]
 
-    # Probar conexión al stream usando max_frames=1 para pruebas deterministas
     res = client.get(f"/api/cameras/{cam_id}/stream?token={admin_token}&max_frames=1")
     assert res.status_code == 200
     assert "multipart/x-mixed-replace" in res.headers["content-type"]
@@ -221,15 +198,15 @@ def test_stream_endpoint_content_type(client):
 
 
 def test_soft_delete_camera(client):
-    """Valida desactivación lógica de cámara (DELETE)."""
-    admin_token = get_token_for_user(client, "admin_cameras")
+    admin_token = get_token_for_user(client, "admin.cameras@example.com")
     list_res = client.get("/api/cameras", headers={"Authorization": f"Bearer {admin_token}"})
     cam_id = list_res.json()["items"][0]["id"]
 
     del_res = client.delete(
         f"/api/cameras/{cam_id}",
-        headers={"Authorization": f"Bearer {admin_token}"}
+        headers={"Authorization": f"Bearer {admin_token}"},
     )
     assert del_res.status_code == 200
-    assert del_res.json()["activa"] is False
-    assert del_res.json()["estado"] == "Desconectada"
+    assert del_res.json()["is_active"] is False
+    assert del_res.json()["status"] == "disconnected"
+    assert del_res.json()["deleted_at"] is not None

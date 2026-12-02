@@ -1,36 +1,52 @@
 """
-Servicio centralizado de Auditoría para trazabilidad de eventos de seguridad.
-RNF-04: Registro inmutable de acciones administrativas y de seguridad.
+Servicio centralizado de Auditoría y Logs Técnicos del Backend (RNF-08).
+Según el diseño Vigía, los eventos de seguridad, desconexiones de hardware
+y fallos de envío se registran en archivos de log del backend sin tabla en BD.
 """
-from typing import Optional
-from sqlalchemy.orm import Session
-from app.models.audit import AuditLog
+import logging
+import os
+from datetime import datetime, timezone
+from typing import Optional, Any
+
+os.makedirs("logs", exist_ok=True)
+
+_logger = logging.getLogger("vigia.security")
+if not _logger.handlers:
+    _logger.setLevel(logging.INFO)
+    _handler = logging.FileHandler(os.path.join("logs", "vigia_security.log"), encoding="utf-8")
+    _formatter = logging.Formatter("%(asctime)s | %(levelname)s | %(message)s")
+    _handler.setFormatter(_formatter)
+    _logger.addHandler(_handler)
 
 
 class AuditService:
     @staticmethod
     def log_event(
-        db: Session,
-        accion: str,
-        entidad: str,
+        db: Optional[Any] = None,
+        accion: str = "",
+        entidad: str = "",
         entidad_id: Optional[int] = None,
         usuario_id: Optional[int] = None,
         detalles: Optional[str] = None,
-        ip_origen: Optional[str] = None
-    ) -> AuditLog:
-        """Crea y persiste un registro de auditoría en la base de datos."""
-        log_entry = AuditLog(
-            usuario_id=usuario_id,
-            accion=accion,
-            entidad=entidad,
-            entidad_id=entidad_id,
-            detalles=detalles,
-            ip_origen=ip_origen
+        ip_origen: Optional[str] = None,
+    ) -> dict:
+        """Registra un evento estructurado de seguridad/operación en archivo de log."""
+        record = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "action": accion,
+            "entity": entidad,
+            "entity_id": entidad_id,
+            "user_id": usuario_id,
+            "ip": ip_origen,
+            "details": detalles,
+        }
+        _logger.info(
+            "action=%s entity=%s entity_id=%s user_id=%s ip=%s details=%s",
+            accion,
+            entidad,
+            entidad_id,
+            usuario_id,
+            ip_origen,
+            detalles,
         )
-        db.add(log_entry)
-        try:
-            db.commit()
-            db.refresh(log_entry)
-        except Exception:
-            db.rollback()
-        return log_entry
+        return record

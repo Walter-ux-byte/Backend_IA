@@ -1,6 +1,5 @@
 """
-Servicio de Lógica de Negocio para la Gestión de Usuarios.
-RF-16: Operaciones CRUD con reglas de negocio, validaciones y auditoría.
+Servicio de Lógica de Negocio para la Gestión de Usuarios en Vigía.
 """
 import math
 from typing import Optional
@@ -8,7 +7,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.models.user import User
-from app.models.enums import RolUsuario
+from app.models.enums import UserRole, UserStatus
 from app.schemas.user import UserCreate, UserUpdate, UserListResponse, UserResponse
 from app.repositories.user_repository import UserRepository
 from app.services.audit_service import AuditService
@@ -24,14 +23,14 @@ class UserService:
         self,
         page: int = 1,
         size: int = 20,
-        rol: Optional[RolUsuario] = None,
-        activo: Optional[bool] = None
+        role: Optional[UserRole] = None,
+        status_filter: Optional[UserStatus] = None,
     ) -> UserListResponse:
         page = max(1, page)
         size = max(1, min(100, size))
         skip = (page - 1) * size
 
-        items, total = self.repo.get_paginated(skip=skip, limit=size, rol=rol, activo=activo)
+        items, total = self.repo.get_paginated(skip=skip, limit=size, role=role, status=status_filter)
         pages = math.ceil(total / size) if total > 0 else 1
 
         return UserListResponse(
@@ -39,7 +38,7 @@ class UserService:
             total=total,
             page=page,
             size=size,
-            pages=pages
+            pages=pages,
         )
 
     def get_by_id(self, user_id: int) -> User:
@@ -47,39 +46,28 @@ class UserService:
         if not user:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Usuario con ID {user_id} no encontrado."
+                detail=f"Usuario con ID {user_id} no encontrado.",
             )
         return user
 
     def create_user(self, user_in: UserCreate, current_user: User, client_ip: Optional[str] = None) -> User:
-        # Validar unicidad de username
-        if self.repo.get_by_username(user_in.usuario):
+        if self.repo.get_by_email(user_in.email):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"El nombre de usuario '{user_in.usuario}' ya se encuentra registrado."
-            )
-
-        # Validar unicidad de correo
-        if self.repo.get_by_email(user_in.correo):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"El correo electrónico '{user_in.correo}' ya está en uso."
+                detail=f"El correo electrónico '{user_in.email}' ya se encuentra registrado.",
             )
 
         pwd_hash = get_password_hash(user_in.password)
         new_user = self.repo.create(user_in, pwd_hash)
 
-        # Auditoría
         AuditService.log_event(
-            db=self.db,
             accion="CREAR_USUARIO",
-            entidad="usuarios",
+            entidad="users",
             entidad_id=new_user.id,
             usuario_id=current_user.id,
-            detalles=f"Usuario '{new_user.usuario}' creado con rol '{new_user.rol.value}'.",
-            ip_origen=client_ip
+            detalles=f"Usuario '{new_user.email}' creado con rol '{new_user.role.value}'.",
+            ip_origen=client_ip,
         )
-
         return new_user
 
     def update_user(
@@ -87,57 +75,48 @@ class UserService:
         user_id: int,
         user_in: UserUpdate,
         current_user: User,
-        client_ip: Optional[str] = None
+        client_ip: Optional[str] = None,
     ) -> User:
         target_user = self.get_by_id(user_id)
 
-        # Si actualiza correo, validar duplicado
-        if user_in.correo and user_in.correo.lower() != target_user.correo:
-            existing = self.repo.get_by_email(user_in.correo)
+        if user_in.email and user_in.email.lower() != target_user.email:
+            existing = self.repo.get_by_email(user_in.email)
             if existing and existing.id != target_user.id:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"El correo electrónico '{user_in.correo}' ya pertenece a otro usuario."
+                    detail=f"El correo electrónico '{user_in.email}' ya pertenece a otro usuario.",
                 )
 
-        new_pwd_hash = None
-        if user_in.password:
-            new_pwd_hash = get_password_hash(user_in.password)
-
+        new_pwd_hash = get_password_hash(user_in.password) if user_in.password else None
         updated_user = self.repo.update(target_user, user_in, new_pwd_hash)
 
         AuditService.log_event(
-            db=self.db,
             accion="ACTUALIZAR_USUARIO",
-            entidad="usuarios",
+            entidad="users",
             entidad_id=updated_user.id,
             usuario_id=current_user.id,
-            detalles=f"Usuario '{updated_user.usuario}' actualizado por '{current_user.usuario}'.",
-            ip_origen=client_ip
+            detalles=f"Usuario '{updated_user.email}' actualizado por '{current_user.email}'.",
+            ip_origen=client_ip,
         )
-
         return updated_user
 
     def soft_delete_user(self, user_id: int, current_user: User, client_ip: Optional[str] = None) -> User:
         target_user = self.get_by_id(user_id)
 
-        # Evitar que el administrador se auto-desactive
         if target_user.id == current_user.id:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Un administrador no puede desactivar su propia cuenta de acceso."
+                detail="Un administrador no puede desactivar su propia cuenta de acceso.",
             )
 
         deleted_user = self.repo.soft_delete(target_user)
 
         AuditService.log_event(
-            db=self.db,
             accion="DESACTIVAR_USUARIO",
-            entidad="usuarios",
+            entidad="users",
             entidad_id=deleted_user.id,
             usuario_id=current_user.id,
-            detalles=f"Usuario '{deleted_user.usuario}' desactivado lógicamente por '{current_user.usuario}'.",
-            ip_origen=client_ip
+            detalles=f"Usuario '{deleted_user.email}' desactivado lógicamente por '{current_user.email}'.",
+            ip_origen=client_ip,
         )
-
         return deleted_user

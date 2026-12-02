@@ -1,16 +1,26 @@
 """
-Esquemas Pydantic para el módulo de Autenticación y Tokens JWT.
-RF-17: Inicio de sesión, tokens de acceso y refresco, cambio de contraseña.
+Esquemas Pydantic para el módulo de Autenticación y Tokens JWT en Vigía.
 """
 from typing import Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from app.schemas.user import UserResponse
 
 
 class LoginRequest(BaseModel):
-    """Permite autenticarse mediante nombre de usuario O correo electrónico."""
-    username: str = Field(..., description="Nombre de usuario o correo electrónico", examples=["admin"])
-    password: str = Field(..., description="Contraseña en texto plano", examples=["Admin1234*"])
+    """Permite autenticarse mediante correo electrónico (acepta clave 'email' o 'username' para compatibilidad)."""
+    email: Optional[str] = Field(None, description="Correo electrónico del usuario", examples=["admin@example.com"])
+    username: Optional[str] = Field(None, description="Alias compatible con formularios OAuth2 (correo electrónico)")
+    password: str = Field(..., description="Contraseña en texto plano")
+
+    @model_validator(mode="after")
+    def validate_identifier(self):
+        if not self.email and not self.username:
+            raise ValueError("Debe proporcionar el correo electrónico ('email' o 'username').")
+        return self
+
+    @property
+    def identifier(self) -> str:
+        return (self.email or self.username or "").strip().lower()
 
 
 class TokenResponse(BaseModel):

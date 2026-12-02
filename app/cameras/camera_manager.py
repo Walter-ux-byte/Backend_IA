@@ -1,15 +1,12 @@
 """
-Administrador Centralizado de Flujos de Cámaras (CameraManager).
-RF-01: Visualización y streaming en tiempo real.
-RF-19: Estados de cámara y reconexión automática.
-RNF-06: Aislamiento de fallos entre cámaras.
+Administrador Centralizado de Flujos de Cámaras (CameraManager) — Vigía.
 """
-from typing import Dict, Optional, Generator
+from typing import Dict, Optional, Generator, Union
 import time
 import cv2
 import numpy as np
 
-from app.models.enums import EstadoCamara, TipoFuenteCamara
+from app.models.enums import ConnectionStatus, VideoSourceType
 from app.cameras.stream_processor import StreamProcessor
 from app.core.database import SessionLocal
 from app.repositories.camera_repository import CameraRepository
@@ -24,12 +21,14 @@ class CameraManager:
             cls._instance._processors: Dict[int, StreamProcessor] = {}
         return cls._instance
 
-    def _update_db_status(self, camera_id: int, estado: EstadoCamara, error: Optional[str] = None):
-        """Callback para sincronizar el estado en tiempo real con la base de datos."""
+    def _update_db_status(self, camera_id: int, status: ConnectionStatus, error: Optional[str] = None):
+        """Sincroniza el estado en vivo con PostgreSQL para cámaras registradas (ID > 0)."""
+        if camera_id <= 0:
+            return
         try:
             with SessionLocal() as db:
                 repo = CameraRepository(db)
-                repo.update_status(camera_id, estado)
+                repo.update_status(camera_id, status)
         except Exception:
             pass
 
@@ -37,10 +36,10 @@ class CameraManager:
         self,
         camera_id: int,
         source: str,
-        source_type: TipoFuenteCamara,
-        target_fps: int = 25
+        source_type: Union[VideoSourceType, str],
+        target_fps: int = 15,
     ) -> StreamProcessor:
-        """Inicia o reinicia el procesador de video para una cámara."""
+        """Inicia o reinicia el procesador de video para una cámara o flujo de prueba MP4."""
         if camera_id in self._processors:
             processor = self._processors[camera_id]
             if processor._running:
@@ -52,23 +51,21 @@ class CameraManager:
             source=source,
             source_type=source_type,
             target_fps=target_fps,
-            status_callback=self._update_db_status
+            status_callback=self._update_db_status,
         )
         self._processors[camera_id] = processor
         processor.start()
         return processor
 
     def stop_camera(self, camera_id: int) -> bool:
-        """Detiene la captura de una cámara."""
         if camera_id in self._processors:
             self._processors[camera_id].stop()
-            self._update_db_status(camera_id, EstadoCamara.DESCONECTADA)
+            self._update_db_status(camera_id, ConnectionStatus.DISCONNECTED)
             del self._processors[camera_id]
             return True
         return False
 
     def stop_all(self):
-        """Detiene todas las cámaras activas al apagar el servidor."""
         for camera_id in list(self._processors.keys()):
             self.stop_camera(camera_id)
 
@@ -76,22 +73,20 @@ class CameraManager:
         return self._processors.get(camera_id)
 
     def get_status(self, camera_id: int) -> dict:
-        """Obtiene la telemetría en tiempo real o el estado inactivo."""
         processor = self._processors.get(camera_id)
         if processor:
             return processor.get_telemetry()
         return {
-            "estado": EstadoCamara.DESCONECTADA,
+            "status": ConnectionStatus.DISCONNECTED,
             "fps_actual": 0.0,
             "latencia_ms": 0.0,
             "frames_procesados": 0,
             "reconexiones": 0,
             "captura_activa": False,
-            "ultimo_error": None
+            "ultimo_error": None,
         }
 
     def generate_placeholder_frame(self, text: str = "SIN SENAL") -> bytes:
-        """Genera un fotograma JPEG con fondo negro y mensaje de estado cuando no hay señal."""
         img = np.zeros((480, 640, 3), dtype=np.uint8)
         font = cv2.FONT_HERSHEY_SIMPLEX
         cv2.putText(img, text, (180, 240), font, 1.2, (0, 0, 255), 3, cv2.LINE_AA)
@@ -100,11 +95,6 @@ class CameraManager:
         return buffer.tobytes()
 
     def generate_mjpeg_stream(self, camera_id: int, max_frames: Optional[int] = None) -> Generator[bytes, None, None]:
-        """
-        Generador para streaming de video MJPEG continuo (multipart/x-mixed-replace).
-        Compatible con navegadores web, tags <img> y aplicaciones React.
-        Permite limitar max_frames para pruebas o capturas puntuales.
-        """
         frames_sent = 0
         while True:
             if max_frames is not None and frames_sent >= max_frames:
@@ -123,8 +113,7 @@ class CameraManager:
                 b"Content-Type: image/jpeg\r\n\r\n" + frame_bytes + b"\r\n"
             )
             frames_sent += 1
-            time.sleep(0.04)  # ~25 FPS máximo para el streaming HTTP
+            time.sleep(0.04)
 
 
-# Instancia singleton accesible globalmente
 camera_manager = CameraManager()

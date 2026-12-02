@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.core.config import settings
-from app.routers import health, auth, users, cameras
+from app.routers import health, auth, users, zones, cameras, ai, stats
 from app.cameras.camera_manager import camera_manager
 
 
@@ -66,7 +66,10 @@ app.add_middleware(
 app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(users.router)
+app.include_router(zones.router)
 app.include_router(cameras.router)
+app.include_router(ai.router)
+app.include_router(stats.router)
 
 
 @app.get("/", tags=["Información General"], status_code=status.HTTP_200_OK)

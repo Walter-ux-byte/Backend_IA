@@ -1,44 +1,45 @@
 """
-Script CLI seguro para cambiar la contraseña del usuario administrador.
-Permite actualizar la clave del admin directamente en PostgreSQL
-o resetearla en caso de olvido.
+Script CLI seguro para cambiar la contraseña de un usuario administrador de Vigía.
 """
-import sys
 import os
+import sys
 import getpass
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from app.core.database import SessionLocal
 from app.models.user import User
-from app.models.enums import RolUsuario
+from app.models.enums import UserRole
 from app.core.security import get_password_hash
 from app.services.audit_service import AuditService
 
 
 def change_admin_password():
     print("=" * 60)
-    print("CAMBIO SEGURO DE CONTRASEÑA DE ADMINISTRADOR")
+    print("CAMBIO SEGURO DE CONTRASEÑA DE ADMINISTRADOR (VIGÍA)")
     print("=" * 60)
 
-    username = input("Ingrese el nombre de usuario del administrador [default: admin]: ").strip() or "admin"
+    email = input("Ingrese el correo electrónico del administrador: ").strip().lower()
+    if not email:
+        print("[-] Debe especificar un correo electrónico.")
+        return
 
     db = SessionLocal()
     try:
-        user = db.query(User).filter(User.usuario == username.lower()).first()
+        user = db.query(User).filter(User.email == email).first()
         if not user:
-            print(f"[-] Error: Usuario '{username}' no encontrado en la base de datos.")
+            print(f"[-] Error: Usuario '{email}' no encontrado en la base de datos.")
             return
 
-        if user.rol != RolUsuario.ADMINISTRADOR:
-            print(f"[-] Error: El usuario '{username}' no tiene rol de ADMINISTRADOR.")
+        if user.role != UserRole.ADMIN:
+            print(f"[-] Error: El usuario '{email}' no tiene rol 'admin' (rol actual: '{user.role.value}').")
             return
 
-        print(f"[+] Usuario '{user.usuario}' localizado ({user.nombre} {user.apellido} - {user.correo})")
+        print(f"[+] Administrador localizado: {user.name} ({user.email})")
 
-        new_password = getpass.getpass("Ingrese la nueva contraseña segura (mínimo 6 caracteres): ")
-        if len(new_password) < 6:
-            print("[-] Error: La contraseña debe tener al menos 6 caracteres.")
+        new_password = getpass.getpass("Ingrese la nueva contraseña segura (mínimo 8 caracteres): ")
+        if len(new_password) < 8:
+            print("[-] Error: La contraseña debe tener al menos 8 caracteres.")
             return
 
         confirm_password = getpass.getpass("Confirme la nueva contraseña: ")
@@ -46,23 +47,18 @@ def change_admin_password():
             print("[-] Error: Las contraseñas no coinciden.")
             return
 
-        # Actualizar hash en base de datos
         user.password_hash = get_password_hash(new_password)
         db.commit()
 
         AuditService.log_event(
-            db=db,
             accion="RESET_PASSWORD_CLI",
-            entidad="usuarios",
+            entidad="users",
             entidad_id=user.id,
             usuario_id=user.id,
-            detalles="Contraseña de administrador actualizada mediante script CLI seguro."
+            detalles=f"Contraseña de administrador '{user.email}' actualizada vía CLI.",
         )
 
-        print("\n[+] ¡Contraseña de administrador actualizada con éxito en PostgreSQL!")
-        print(f"    Ahora puedes iniciar sesión en Swagger (/docs) con:")
-        print(f"    Usuario: {user.usuario}")
-        print(f"    Contraseña: (la que acabas de configurar)")
+        print(f"\n[+] Contraseña actualizada con éxito para '{user.email}'.")
     finally:
         db.close()
 

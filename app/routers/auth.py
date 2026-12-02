@@ -1,10 +1,8 @@
 """
-Endpoints REST de Autenticación y Gestión de Sesiones JWT.
-RF-17: /api/auth/login, /api/auth/refresh, /api/auth/logout, /api/auth/me, /api/auth/change-password.
+Endpoints REST de Autenticación y Gestión de Sesiones JWT (Vigía).
 """
 from typing import Optional
 from fastapi import APIRouter, Depends, Request, status, HTTPException
-from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -16,7 +14,7 @@ from app.schemas.auth import (
     RefreshTokenRequest,
     ChangePasswordRequest,
     LogoutResponse,
-    UserResponse
+    UserResponse,
 )
 from app.services.auth_service import AuthService
 
@@ -28,16 +26,14 @@ router = APIRouter(prefix="/api/auth", tags=["Autenticación y Sesiones"])
     response_model=TokenResponse,
     status_code=status.HTTP_200_OK,
     summary="Iniciar sesión y obtener tokens JWT",
-    description="Permite autenticarse mediante nombre de usuario o correo electrónico. Compatible con Swagger UI y clientes JSON."
+    description="Permite autenticarse mediante correo electrónico (email) y contraseña. Compatible con Swagger OAuth2 y JSON.",
 )
 async def login(
     request: Request,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ) -> TokenResponse:
     auth_service = AuthService(db)
     client_ip = request.client.host if request.client else None
-
-    # Detectar si la petición proviene de un formulario OAuth2 (Swagger) o de un JSON
     content_type = request.headers.get("content-type", "")
 
     if "application/x-www-form-urlencoded" in content_type:
@@ -47,7 +43,7 @@ async def login(
         if not username or not password:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Campos 'username' y 'password' requeridos."
+                detail="Campos 'username' (correo) y 'password' requeridos.",
             )
         identifier = str(username)
         pwd = str(password)
@@ -55,18 +51,18 @@ async def login(
         try:
             body = await request.json()
             login_data = LoginRequest(**body)
-            identifier = login_data.username
+            identifier = login_data.identifier
             pwd = login_data.password
         except Exception as e:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Formato de solicitud JSON inválido: {str(e)}"
+                detail=f"Formato de solicitud JSON inválido: {str(e)}",
             )
 
     return auth_service.login(
         identifier=identifier,
         password=pwd,
-        client_ip=client_ip
+        client_ip=client_ip,
     )
 
 
@@ -75,12 +71,12 @@ async def login(
     response_model=TokenResponse,
     status_code=status.HTTP_200_OK,
     summary="Renovar token de acceso con refresh token",
-    description="Emite un nuevo par de access_token y refresh_token, revocando el refresh_token utilizado."
+    description="Emite un nuevo par de access_token y refresh_token, revocando el refresh_token utilizado.",
 )
 def refresh_token(
     body: RefreshTokenRequest,
     request: Request,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ) -> TokenResponse:
     auth_service = AuthService(db)
     client_ip = request.client.host if request.client else None
@@ -92,13 +88,13 @@ def refresh_token(
     response_model=LogoutResponse,
     status_code=status.HTTP_200_OK,
     summary="Cerrar sesión e invalidar token",
-    description="Revoca el token JWT actual y registra la salida en el log de auditoría."
+    description="Revoca el token JWT actual y registra la salida en los logs del backend.",
 )
 def logout(
     request: Request,
     token: Optional[str] = Depends(oauth2_scheme),
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ) -> LogoutResponse:
     auth_service = AuthService(db)
     client_ip = request.client.host if request.client else None
@@ -112,10 +108,10 @@ def logout(
     response_model=UserResponse,
     status_code=status.HTTP_200_OK,
     summary="Obtener perfil del usuario autenticado",
-    description="Devuelve la información y rol del usuario correspondiente al token Bearer provisto."
+    description="Devuelve la información y rol del usuario correspondiente al token Bearer provisto.",
 )
 def get_me(
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
 ) -> UserResponse:
     return UserResponse.model_validate(current_user)
 
@@ -124,13 +120,13 @@ def get_me(
     "/change-password",
     status_code=status.HTTP_200_OK,
     summary="Cambiar contraseña del usuario actual",
-    description="Permite actualizar la contraseña actual por una nueva contraseña segura."
+    description="Permite actualizar la contraseña actual por una nueva contraseña segura.",
 )
 def change_password(
     body: ChangePasswordRequest,
     request: Request,
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     auth_service = AuthService(db)
     client_ip = request.client.host if request.client else None
@@ -138,6 +134,6 @@ def change_password(
         user=current_user,
         current_password=body.current_password,
         new_password=body.new_password,
-        client_ip=client_ip
+        client_ip=client_ip,
     )
     return {"message": "Contraseña actualizada exitosamente."}
