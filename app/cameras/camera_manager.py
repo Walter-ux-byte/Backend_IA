@@ -10,6 +10,7 @@ from app.models.enums import ConnectionStatus, VideoSourceType
 from app.cameras.stream_processor import StreamProcessor
 from app.core.database import SessionLocal
 from app.repositories.camera_repository import CameraRepository
+from app.websockets.manager import ws_manager
 
 
 class CameraManager:
@@ -22,7 +23,15 @@ class CameraManager:
         return cls._instance
 
     def _update_db_status(self, camera_id: int, status: ConnectionStatus, error: Optional[str] = None):
-        """Sincroniza el estado en vivo con PostgreSQL para cámaras registradas (ID > 0)."""
+        """Sincroniza el estado en vivo con PostgreSQL y emite evento por WebSocket."""
+        ws_manager.broadcast_camera_event_sync(
+            camera_id,
+            {
+                "event": "camera_status_changed",
+                "status": status.value,
+                "error": error,
+            },
+        )
         if camera_id <= 0:
             return
         try:

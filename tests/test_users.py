@@ -115,7 +115,7 @@ def test_create_user_as_auditor_forbidden(client):
 
 def test_update_user_as_admin(client):
     token = get_token_for(client, "superadmin@example.com", "AdminPass123*")
-    list_res = client.get("/api/users?role=operator", headers={"Authorization": f"Bearer {token}"})
+    list_res = client.get("/api/users?role=operator&size=100", headers={"Authorization": f"Bearer {token}"})
     ana = next(u for u in list_res.json()["items"] if u["email"] == "ana.gomez@example.com")
 
     update_res = client.put(
@@ -129,7 +129,7 @@ def test_update_user_as_admin(client):
 
 def test_delete_user_soft_delete(client):
     token = get_token_for(client, "superadmin@example.com", "AdminPass123*")
-    list_res = client.get("/api/users", headers={"Authorization": f"Bearer {token}"})
+    list_res = client.get("/api/users?size=100", headers={"Authorization": f"Bearer {token}"})
     ana = next(u for u in list_res.json()["items"] if u["email"] == "ana.gomez@example.com")
 
     del_res = client.delete(f"/api/users/{ana['id']}", headers={"Authorization": f"Bearer {token}"})

@@ -3,29 +3,30 @@
 venv/
 .venv/
 
-# Credenciales
-.env
-.env.*
-!.env.example
-
 # Python
 __pycache__/
-*.pyc
+*.py[cod]
 .pytest_cache/
-.mypy_cache/
 
-# Archivos temporales
+# Variables de entorno
+.env
+
+# Logs
+logs/
 *.log
-*.tmp
 
-# Evidencias y videos privados
-storage/images/
-storage/videos/
+# Base de datos y backups
+*.db
+*.sqlite3
+backups/
 
-# Modelos de IA pesados
-*.pt
-*.onnx
+# Node
+node_modules/
 
-# Configuración del editor
+# IDE
 .vscode/
 .idea/
+
+# Sistema operativo
+.DS_Store
+Thumbs.db

@@ -1,17 +1,44 @@
 """
 Módulo de Seguridad Criptográfica, Hashing de Contraseñas y Gestión de JWT.
-RF-17: Autenticación, JWT con expiración, Refresh Tokens y Revocación.
-Utiliza bcrypt nativo directamente para máxima compatibilidad y rendimiento.
+Incluye persistencia en disco de tokens revocados para sobrevivir reinicios del servidor.
 """
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any, Set
+import json
+import os
+import threading
 import uuid
 import bcrypt
 import jwt
 from app.core.config import settings
 
-# Set en memoria para lista negra de refresh tokens revocados
-_revoked_tokens: Set[str] = set()
+_REVOKED_TOKENS_FILE = os.path.join("logs", "revoked_tokens.json")
+_revoked_lock = threading.Lock()
+
+
+def _load_revoked_tokens() -> Set[str]:
+    if not os.path.exists(_REVOKED_TOKENS_FILE):
+        return set()
+    try:
+        with open(_REVOKED_TOKENS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            if isinstance(data, list):
+                return set(data)
+    except Exception:
+        pass
+    return set()
+
+
+def _save_revoked_tokens(tokens: Set[str]) -> None:
+    try:
+        os.makedirs(os.path.dirname(_REVOKED_TOKENS_FILE), exist_ok=True)
+        with open(_REVOKED_TOKENS_FILE, "w", encoding="utf-8") as f:
+            json.dump(list(tokens), f)
+    except Exception:
+        pass
+
+
+_revoked_tokens: Set[str] = _load_revoked_tokens()
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
@@ -32,10 +59,7 @@ def get_password_hash(password: str) -> str:
 
 
 def create_access_token(subject: str, user_id: int, rol: str, expires_delta: Optional[timedelta] = None) -> str:
-    """
-    Crea un token JWT de acceso de corta duración (por defecto 60 minutos).
-    Incluye subject (username), user_id, rol y tipo 'access'.
-    """
+    """Crea un token JWT de acceso de corta duración."""
     if expires_delta:
         expire = datetime.now(timezone.utc) + expires_delta
     else:
@@ -46,18 +70,15 @@ def create_access_token(subject: str, user_id: int, rol: str, expires_delta: Opt
         "user_id": user_id,
         "rol": rol,
         "type": "access",
+        "jti": str(uuid.uuid4()),
         "exp": expire,
         "iat": datetime.now(timezone.utc),
     }
-    encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
-    return encoded_jwt
+    return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
 def create_refresh_token(subject: str, user_id: int, rol: str, expires_delta: Optional[timedelta] = None) -> str:
-    """
-    Crea un token JWT de refresco de mayor duración (por defecto 7 días).
-    Incluye identificador único 'jti' para permitir su revocación explícita.
-    """
+    """Crea un token JWT de refresco con identificador único 'jti'."""
     if expires_delta:
         expire = datetime.now(timezone.utc) + expires_delta
     else:
@@ -72,44 +93,47 @@ def create_refresh_token(subject: str, user_id: int, rol: str, expires_delta: Op
         "exp": expire,
         "iat": datetime.now(timezone.utc),
     }
-    encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
-    return encoded_jwt
+    return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
 def decode_token(token: str) -> Dict[str, Any]:
-    """
-    Decodifica y valida la firma y expiración de un token JWT.
-    Lanza jwt.PyJWTError si el token es inválido o ha expirado.
-    """
-    payload = jwt.decode(
+    """Decodifica y valida la firma y expiración de un token JWT."""
+    return jwt.decode(
         token,
         settings.SECRET_KEY,
-        algorithms=[settings.ALGORITHM]
+        algorithms=[settings.ALGORITHM],
     )
-    return payload
 
 
 def revoke_token(token: str) -> bool:
-    """Registra el identificador jti o el token en la lista de revocación."""
+    """Registra el identificador jti o el token en la lista persistente de revocación."""
+    key = token
     try:
         payload = decode_token(token)
-        jti = payload.get("jti") or token
-        _revoked_tokens.add(jti)
-        return True
+        key = payload.get("jti") or token
     except jwt.PyJWTError:
-        _revoked_tokens.add(token)
-        return True
+        try:
+            unverified = jwt.decode(token, options={"verify_signature": False})
+            key = unverified.get("jti") or token
+        except Exception:
+            key = token
+
+    with _revoked_lock:
+        _revoked_tokens.add(key)
+        _save_revoked_tokens(_revoked_tokens)
+    return True
 
 
 def is_token_revoked(token: str) -> bool:
     """Verifica si el token o su identificador 'jti' ha sido revocado."""
-    if token in _revoked_tokens:
-        return True
-    try:
-        unverified_payload = jwt.decode(token, options={"verify_signature": False})
-        jti = unverified_payload.get("jti")
-        if jti and jti in _revoked_tokens:
+    with _revoked_lock:
+        if token in _revoked_tokens:
             return True
-    except Exception:
-        pass
+        try:
+            unverified_payload = jwt.decode(token, options={"verify_signature": False})
+            jti = unverified_payload.get("jti")
+            if jti and jti in _revoked_tokens:
+                return True
+        except Exception:
+            pass
     return False

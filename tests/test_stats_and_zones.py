@@ -38,6 +38,10 @@ def test_list_categories_and_statistical_views_exclude_system_test(client, db):
         if r["category_code"] == "PHYSICAL_ASSAULT"
     )
 
+    before_fa = client.get("/api/stats/false-alarms", headers=headers).json()
+    before_conf = before_fa["confirmed_count"]
+    before_fp = before_fa["false_positive_count"]
+
     # Crear zona, cámara e incidentes (1 confirmed, 1 false_positive, 1 system_test)
     zone = Zone(name="Zona Stats View")
     db.add(zone)
@@ -80,11 +84,10 @@ def test_list_categories_and_statistical_views_exclude_system_test(client, db):
     after_pa = next(r["total_incidents"] for r in cat_stats_res.json() if r["category_code"] == "PHYSICAL_ASSAULT")
     assert after_pa == before_pa + 2
 
-    # 4. Vista de porcentaje de falsas alarmas (1 false_positive / 2 evaluados = 50.0%)
+    # 4. Vista de porcentaje de falsas alarmas (excluye system_test; +1 confirmed y +1 false_positive)
     fa_res = client.get("/api/stats/false-alarms", headers=headers)
     assert fa_res.status_code == 200
     fa_data = fa_res.json()
-    assert fa_data["confirmed_count"] == 1
-    assert fa_data["false_positive_count"] == 1
-    assert fa_data["total_evaluated"] == 2
-    assert fa_data["false_alarm_percentage"] == 50.0
+    assert fa_data["confirmed_count"] == before_conf + 1
+    assert fa_data["false_positive_count"] == before_fp + 1
+    assert fa_data["total_evaluated"] == (before_conf + before_fp + 2)

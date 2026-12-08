@@ -9,7 +9,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     # Metadata del Sistema
-    APP_NAME: str = "Sistema de Detección de Violencia con IA"
+    APP_NAME: str = "Vigía — Sistema de Detección de Violencia con IA"
     APP_ENV: str = "development"
     APP_VERSION: str = "1.0.0"
     DEBUG: bool = True
@@ -45,11 +45,15 @@ class Settings(BaseSettings):
     DB_NAME: str = "sistema_violencia_db"
     DATABASE_URL: str = "postgresql://postgres:password@localhost:5432/sistema_violencia_db"
 
-    # Almacenamiento
+    # Almacenamiento y Retención de Evidencias
     STORAGE_DIR: str = "storage"
     EVIDENCES_IMAGES_DIR: str = "storage/images"
     EVIDENCES_VIDEOS_DIR: str = "storage/videos"
+    EVIDENCES_AUDIO_DIR: str = "storage/audio"
+    BACKUPS_DIR: str = "backups"
     MAX_UPLOAD_SIZE_MB: int = 50
+    EVIDENCE_RETENTION_DAYS: int = 30
+    CLIP_DURATION_SECONDS: int = 4
 
     # Parámetros de IA
     CONFIDENCE_THRESHOLD: float = 0.50
@@ -57,6 +61,15 @@ class Settings(BaseSettings):
     FALL_CONFIRMATION_SECONDS: float = 1.5
     INACTIVITY_THRESHOLD_SECONDS: float = 5.0
     ALERT_COOLDOWN_SECONDS: float = 10.0
+
+    # Notificaciones por Correo Electrónico (SMTP)
+    EMAIL_NOTIFICATIONS_ENABLED: bool = False
+    SMTP_HOST: str = "smtp.gmail.com"
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM_EMAIL: str = "alertas@vigia.local"
+    SMTP_USE_TLS: bool = True
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -66,5 +79,4 @@ class Settings(BaseSettings):
     )
 
 
-# Instancia singleton para ser importada en toda la aplicación
 settings = Settings()

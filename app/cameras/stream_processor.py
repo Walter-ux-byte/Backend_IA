@@ -8,7 +8,8 @@ Estados según connection_status: online, reconnecting, disconnected.
 import os
 import time
 import threading
-from typing import Optional, Callable, Any, Union
+from collections import deque
+from typing import Optional, Callable, Any, Union, List
 import cv2
 import numpy as np
 
@@ -46,6 +47,7 @@ class StreamProcessor:
 
         self._last_raw_frame: Optional[np.ndarray] = None
         self._last_jpeg_bytes: Optional[bytes] = None
+        self._frame_buffer: deque[np.ndarray] = deque(maxlen=max(15, self.target_fps * 5))
         self._ai_callbacks: list[Callable[[np.ndarray, int], Any]] = []
 
         self.max_retries = 5
@@ -156,6 +158,7 @@ class StreamProcessor:
                 with self._lock:
                     self._last_raw_frame = frame
                     self._last_jpeg_bytes = jpeg_bytes
+                    self._frame_buffer.append(frame.copy())
                     self.frames_procesados += 1
                     self.latencia_ms = round(latencia, 2)
 
@@ -194,6 +197,11 @@ class StreamProcessor:
     def get_last_raw_frame(self) -> Optional[np.ndarray]:
         with self._lock:
             return self._last_raw_frame.copy() if self._last_raw_frame is not None else None
+
+    def get_recent_frames(self) -> List[np.ndarray]:
+        """Devuelve una copia del búfer circular reciente para generar clips de evidencia MP4."""
+        with self._lock:
+            return list(self._frame_buffer)
 
     def register_ai_callback(self, callback: Callable[[np.ndarray, int], Any]):
         if callback not in self._ai_callbacks:

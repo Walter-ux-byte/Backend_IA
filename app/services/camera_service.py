@@ -191,12 +191,30 @@ class CameraService:
                 detail=f"La cámara '{camera.name}' está desactivada. Actívela antes de iniciar captura.",
             )
 
-        camera_manager.start_camera(
+        processor = camera_manager.start_camera(
             camera_id=camera.id,
             source=camera.source,
             source_type=camera.source_type,
             target_fps=camera.fps,
         )
+
+        # Si el análisis de IA ya estaba habilitado para esta cámara, reconectar el callback
+        from app.ai.pipeline import ai_pipeline
+        if ai_pipeline.is_camera_enabled(camera.id):
+            from app.services.incident_service import IncidentService
+            db_bind = self.db.get_bind()
+
+            def _auto_ai_callback(frame, cid):
+                analysis = ai_pipeline.process_frame(frame, camera_id=cid)
+                if analysis.senales_riesgo:
+                    IncidentService.process_ai_signals_for_camera(
+                        db_bind=db_bind,
+                        camera_id=cid,
+                        frame=frame,
+                        analysis=analysis,
+                    )
+
+            processor.register_ai_callback(_auto_ai_callback)
 
         AuditService.log_event(
             accion="INICIAR_CAPTURA_CAMARA",

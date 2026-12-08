@@ -9,16 +9,19 @@ import shutil
 import cv2
 import numpy as np
 from fastapi import APIRouter, Depends, UploadFile, File, Form, Query, status, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.dependencies.auth import get_current_active_user, require_roles
 from app.models.user import User
-from app.models.enums import UserRole
+from app.models.incident import Incident
+from app.models.enums import UserRole, ReviewStatus
 from app.schemas.ai import FrameAnalysisResult, AIStatusResponse, AIModelInfo
 from app.ai.pipeline import ai_pipeline
 from app.cameras.camera_manager import camera_manager
 from app.services.camera_service import CameraService
+from app.services.incident_service import IncidentService
 from app.core.config import settings
 
 router = APIRouter(prefix="/api/ai", tags=["Inteligencia Artificial"])
@@ -140,6 +143,13 @@ async def analyze_image(
         )
 
     contents = await file.read()
+    max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+    if len(contents) > max_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"El archivo excede el límite permitido de {settings.MAX_UPLOAD_SIZE_MB} MB."
+        )
+
     nparr = np.frombuffer(contents, np.uint8)
     frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
 
@@ -169,14 +179,34 @@ async def analyze_video(
     temp_file = False
 
     if file:
+        safe_name = os.path.basename(file.filename or "video.mp4")
+        ext = os.path.splitext(safe_name)[1].lower()
+        if ext not in [".mp4", ".avi", ".mov", ".mkv"]:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Formato de video no permitido. Utilice .mp4, .avi, .mov o .mkv."
+            )
         temp_dir = os.path.join(settings.STORAGE_DIR, "temp")
         os.makedirs(temp_dir, exist_ok=True)
-        target_path = os.path.join(temp_dir, f"upload_{int(time.time())}_{file.filename}")
+        target_path = os.path.join(temp_dir, f"upload_{int(time.time())}_{safe_name}")
         with open(target_path, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
+        if os.path.getsize(target_path) > settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024:
+            os.remove(target_path)
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"El video excede el límite permitido de {settings.MAX_UPLOAD_SIZE_MB} MB."
+            )
         temp_file = True
     elif video_path:
-        target_path = video_path
+        project_root = os.path.abspath(".")
+        abs_target = os.path.abspath(video_path)
+        if not abs_target.startswith(project_root + os.sep):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Ruta de video fuera del directorio del proyecto."
+            )
+        target_path = abs_target
     else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -259,13 +289,22 @@ def enable_camera_ai(
 ):
     CameraService(db).get_by_id(camera_id)
     ai_pipeline.enable_camera(camera_id)
+    db_bind = db.get_bind()
 
     # Registrar el callback en el procesador de stream si está corriendo
     processor = camera_manager.get_processor(camera_id)
     if processor:
-        processor.register_ai_callback(
-            lambda frame, cid: ai_pipeline.process_frame(frame, camera_id=cid)
-        )
+        def _ai_callback(frame: np.ndarray, cid: int):
+            analysis = ai_pipeline.process_frame(frame, camera_id=cid)
+            if analysis.senales_riesgo:
+                IncidentService.process_ai_signals_for_camera(
+                    db_bind=db_bind,
+                    camera_id=cid,
+                    frame=frame,
+                    analysis=analysis,
+                )
+
+        processor.register_ai_callback(_ai_callback)
 
     return {"message": f"Análisis de Inteligencia Artificial activado para cámara {camera_id}."}
 
@@ -284,3 +323,67 @@ def disable_camera_ai(
     CameraService(db).get_by_id(camera_id)
     ai_pipeline.disable_camera(camera_id)
     return {"message": f"Análisis de Inteligencia Artificial desactivado para cámara {camera_id}."}
+
+
+class EvaluationSample(BaseModel):
+    ground_truth: bool = Field(..., description="True si ocurrió incidente real, False si no")
+    predicted: bool = Field(..., description="True si el modelo detectó el incidente, False si no")
+
+
+@router.get(
+    "/metrics",
+    status_code=status.HTTP_200_OK,
+    summary="Métricas de precisión operativa basadas en incidentes revisados (RNF-08)",
+    description="Calcula precisión operativa y tasa de falsos positivos a partir de incidentes confirmados vs falsos positivos en PostgreSQL.",
+)
+def get_ai_operational_metrics(
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    tp = db.query(Incident).filter(Incident.review_status == ReviewStatus.CONFIRMED).count()
+    fp = db.query(Incident).filter(Incident.review_status == ReviewStatus.FALSE_POSITIVE).count()
+    pending = db.query(Incident).filter(Incident.review_status == ReviewStatus.PENDING).count()
+    total_evaluated = tp + fp
+    precision = round(tp / total_evaluated, 4) if total_evaluated > 0 else None
+
+    return {
+        "confirmed_true_positives": tp,
+        "false_positives": fp,
+        "pending_review": pending,
+        "total_evaluated": total_evaluated,
+        "operational_precision": precision,
+        "note": "Recall y falsos negativos requieren un conjunto de prueba etiquetado mediante POST /api/ai/evaluate.",
+    }
+
+
+@router.post(
+    "/evaluate",
+    status_code=status.HTTP_200_OK,
+    summary="Evaluar métricas de clasificación (Precisión, Recall, F1, FP, FN) — RNF-08",
+)
+def evaluate_ai_predictions(
+    samples: List[EvaluationSample],
+    current_user: User = Depends(require_roles([UserRole.ADMIN, UserRole.AUDITOR])),
+):
+    if not samples:
+        raise HTTPException(status_code=400, detail="Debe enviar al menos una muestra de evaluación.")
+
+    tp = sum(1 for s in samples if s.ground_truth and s.predicted)
+    fp = sum(1 for s in samples if not s.ground_truth and s.predicted)
+    fn = sum(1 for s in samples if s.ground_truth and not s.predicted)
+    tn = sum(1 for s in samples if not s.ground_truth and not s.predicted)
+
+    precision = round(tp / (tp + fp), 4) if (tp + fp) > 0 else 0.0
+    recall = round(tp / (tp + fn), 4) if (tp + fn) > 0 else 0.0
+    f1_score = round((2 * precision * recall) / (precision + recall), 4) if (precision + recall) > 0 else 0.0
+
+    return {
+        "total_samples": len(samples),
+        "true_positives": tp,
+        "false_positives": fp,
+        "false_negatives": fn,
+        "true_negatives": tn,
+        "precision": precision,
+        "recall": recall,
+        "f1_score": f1_score,
+    }

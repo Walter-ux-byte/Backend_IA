@@ -1,7 +1,6 @@
 """
-Endpoints REST para Catálogo de Categorías de Incidentes y Vistas Estadísticas de Vigía (RF-23).
+Endpoints REST para Vistas Estadísticas y Resumen Operativo de Vigía (RF-23).
 """
-from typing import List
 from fastapi import APIRouter, Depends, status
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -9,42 +8,67 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.dependencies.auth import get_current_active_user
 from app.models.user import User
-from app.models.incident_category import IncidentCategory
 
-router = APIRouter(tags=["Categorías y Estadísticas"])
+router = APIRouter(prefix="/api/stats", tags=["Estadísticas"])
 
 
 @router.get(
-    "/api/categories",
+    "/overview",
     status_code=status.HTTP_200_OK,
-    summary="Listar categorías de incidentes configuradas",
-    description="Devuelve el catálogo de incident_categories activas con sus umbrales y severidad.",
+    summary="Resumen general de incidentes y tiempos de respuesta",
+    description="Excluye incidentes 'system_test'. Calcula totales por estado de revisión, alarmas activas y tiempo promedio de silenciado.",
 )
-def list_incident_categories(
+def get_stats_overview(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
-) -> List[dict]:
-    categories = (
-        db.query(IncidentCategory)
-        .filter(IncidentCategory.is_active.is_(True), IncidentCategory.deleted_at.is_(None))
-        .order_by(IncidentCategory.id.asc())
-        .all()
-    )
-    return [
-        {
-            "id": c.id,
-            "code": c.code,
-            "name": c.name,
-            "severity_level": c.severity_level.value,
-            "confidence_threshold": float(c.confidence_threshold),
-            "persistence_ms": c.persistence_ms,
-        }
-        for c in categories
-    ]
+):
+    row = db.execute(
+        text("""
+            SELECT
+                CAST(COUNT(*) AS INTEGER) AS total_incidents,
+                CAST(COALESCE(SUM(CASE WHEN review_status = 'pending' THEN 1 ELSE 0 END), 0) AS INTEGER) AS pending_count,
+                CAST(COALESCE(SUM(CASE WHEN review_status = 'confirmed' THEN 1 ELSE 0 END), 0) AS INTEGER) AS confirmed_count,
+                CAST(COALESCE(SUM(CASE WHEN review_status = 'false_positive' THEN 1 ELSE 0 END), 0) AS INTEGER) AS false_positive_count,
+                CAST(COALESCE(SUM(CASE WHEN alarm_active = true THEN 1 ELSE 0 END), 0) AS INTEGER) AS active_alarms_count
+            FROM incidents
+            WHERE review_status <> 'system_test';
+        """)
+    ).fetchone()
+
+    # Calcular tiempo promedio de silenciado en segundos de forma portable (PG y SQLite)
+    incidents_silenced = db.execute(
+        text("""
+            SELECT occurred_at, silenced_at
+            FROM incidents
+            WHERE review_status <> 'system_test' AND silenced_at IS NOT NULL;
+        """)
+    ).fetchall()
+
+    avg_response_seconds = 0.0
+    if incidents_silenced:
+        from datetime import datetime
+        diffs = []
+        for occ, sil in incidents_silenced:
+            if isinstance(occ, str):
+                occ = datetime.fromisoformat(occ)
+            if isinstance(sil, str):
+                sil = datetime.fromisoformat(sil)
+            diffs.append(max(0.0, (sil - occ).total_seconds()))
+        if diffs:
+            avg_response_seconds = round(sum(diffs) / len(diffs), 2)
+
+    return {
+        "total_incidents": (row[0] or 0) if row else 0,
+        "pending_count": (row[1] or 0) if row else 0,
+        "confirmed_count": (row[2] or 0) if row else 0,
+        "false_positive_count": (row[3] or 0) if row else 0,
+        "active_alarms_count": (row[4] or 0) if row else 0,
+        "avg_silence_response_seconds": avg_response_seconds,
+    }
 
 
 @router.get(
-    "/api/stats/by-hour",
+    "/by-hour",
     status_code=status.HTTP_200_OK,
     summary="Estadísticas por franja horaria (v_incidents_by_hour)",
     description="Consulta la vista v_incidents_by_hour en PostgreSQL (excluye incidentes system_test).",
@@ -58,7 +82,7 @@ def get_stats_by_hour(
 
 
 @router.get(
-    "/api/stats/by-category",
+    "/by-category",
     status_code=status.HTTP_200_OK,
     summary="Estadísticas por categoría (v_incidents_by_category)",
     description="Consulta la vista v_incidents_by_category en PostgreSQL (excluye incidentes system_test).",
@@ -83,7 +107,7 @@ def get_stats_by_category(
 
 
 @router.get(
-    "/api/stats/false-alarms",
+    "/false-alarms",
     status_code=status.HTTP_200_OK,
     summary="Porcentaje de falsas alarmas (v_false_alarm_percentage)",
     description="Consulta la vista v_false_alarm_percentage en PostgreSQL.",
@@ -98,8 +122,8 @@ def get_stats_false_alarms(
     if not row:
         return {"confirmed_count": 0, "false_positive_count": 0, "total_evaluated": 0, "false_alarm_percentage": 0.0}
     return {
-        "confirmed_count": row[0],
-        "false_positive_count": row[1],
-        "total_evaluated": row[2],
-        "false_alarm_percentage": float(row[3]),
+        "confirmed_count": row[0] or 0,
+        "false_positive_count": row[1] or 0,
+        "total_evaluated": row[2] or 0,
+        "false_alarm_percentage": float(row[3] or 0.0),
     }

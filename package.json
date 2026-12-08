@@ -10,6 +10,8 @@
     "db:test": "venv\\Scripts\\python.exe scripts\\test_db_connection.py",
     "db:init": "venv\\Scripts\\python.exe scripts\\init_db.py",
     "db:migrate": "venv\\Scripts\\alembic.exe upgrade head",
+    "db:backup": "venv\\Scripts\\python.exe scripts\\backup_db.py",
+    "db:restore": "venv\\Scripts\\python.exe scripts\\restore_db.py",
     "admin:passwd": "venv\\Scripts\\python.exe scripts\\change_admin_password.py"
   }
 }

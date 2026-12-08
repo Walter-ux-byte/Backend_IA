@@ -174,16 +174,12 @@ npm run start
 
 ### Crear Respaldo Completo (`pg_dump`)
 ```powershell
-$env:PGPASSWORD = "TU_PASSWORD_POSTGRES"
-& "C:\Program Files\PostgreSQL\18\bin\pg_dump.exe" -h localhost -p 5432 -U postgres -d sistema_violencia_db --format=plain --no-owner --no-privileges -f "backups\backup_manual.sql"
-Remove-Item Env:PGPASSWORD
+npm run db:backup
 ```
 
 ### Restaurar un Respaldo (`psql`)
 ```powershell
-$env:PGPASSWORD = "TU_PASSWORD_POSTGRES"
-& "C:\Program Files\PostgreSQL\18\bin\psql.exe" -h localhost -p 5432 -U postgres -d sistema_violencia_db -v ON_ERROR_STOP=1 -f "backups\sistema_violencia_db_backup_20261202_112632.sql"
-Remove-Item Env:PGPASSWORD
+npm run db:restore -- backups\sistema_violencia_db_backup_20261202_112632.sql
 ```
 
 ---
@@ -194,12 +190,19 @@ Remove-Item Env:PGPASSWORD
 |---|---|---|
 | **Salud** | `GET /`, `GET /health`, `GET /health/ready` | Público |
 | **Autenticación** | `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/change-password` | Autenticados (Login público) |
+| **Términos Legales** | `GET /api/terms/current`, `GET /api/terms`, `POST /api/terms`, `GET /api/terms/my-status`, `POST /api/terms/{id}/accept` | `admin` (publicar) / Autenticados |
 | **Usuarios** | `GET /api/users`, `POST /api/users`, `GET /api/users/{id}`, `PUT /api/users/{id}`, `DELETE /api/users/{id}` | `admin` (CRUD) / `auditor` (lectura) |
 | **Zonas** | `GET /api/zones`, `POST /api/zones`, `GET /api/zones/{id}`, `PUT /api/zones/{id}`, `DELETE /api/zones/{id}` | `admin` (CRUD) / Todos lectura |
-| **Cámaras** | `GET/POST/PUT/DELETE /api/cameras`, `GET /api/cameras/{id}/status`, `POST /api/cameras/{id}/start|stop`, `GET /api/cameras/{id}/stream` | `admin` (CRUD) / `operator` (operación) / Todos lectura |
+| **Cámaras** | `GET/POST/PUT/DELETE /api/cameras`, `GET /api/cameras/{id}/status`, `POST /api/cameras/{id}/start|stop`, `GET /api/cameras/{id}/stream` | `admin` (CRUD) / `operator` (operación) |
 | **Prueba MP4** | `POST /api/cameras/test-mp4/start`, `POST /api/cameras/test-mp4/stop`, `GET /api/cameras/test-mp4/stream` | `admin`, `operator` |
-| **IA** | `GET /api/ai/status`, `GET /api/ai/models`, `POST /api/ai/analyze-image`, `POST /api/ai/analyze-video`, `POST /api/ai/cameras/{id}/enable|disable` | Autenticados (`enable`/`disable`: `admin`, `operator`) |
-| **Categorías y Estadísticas** | `GET /api/categories`, `GET /api/stats/by-hour`, `GET /api/stats/by-category`, `GET /api/stats/false-alarms` | Todos autenticados |
+| **Sirenas Arduino** | `GET/POST/PUT/DELETE /api/sirens`, `POST /api/sirens/{id}/activate`, `POST /api/sirens/{id}/deactivate` | `admin` (CRUD) / `operator` (activar/apagar) |
+| **IA y Métricas** | `GET /api/ai/status`, `GET /api/ai/models`, `POST /api/ai/analyze-image`, `POST /api/ai/analyze-video`, `POST /api/ai/cameras/{id}/enable|disable`, `GET /api/ai/metrics`, `POST /api/ai/evaluate` | Autenticados (`enable`/`disable`: `admin`, `operator`; `evaluate`: `admin`, `auditor`) |
+| **Incidentes** | `GET /api/incidents`, `GET /api/incidents/{id}`, `POST /api/incidents/simulate`, `PATCH /api/incidents/{id}/silence`, `PATCH /api/incidents/{id}/review`, `GET /api/incidents/{id}/evidence` | Todos lectura / `admin`, `operator` (simular, silenciar, revisar) |
+| **Evidencias** | `GET /api/evidence/{id}/download`, `POST /api/evidence/cleanup` | Autenticados (`cleanup`: `admin`) |
+| **Contactos y Correos** | `GET/POST/PUT/DELETE /api/contacts`, `GET /api/notifications` | `admin` (CRUD) / Todos lectura |
+| **Categorías y Protocolos** | `GET /api/categories`, `PUT /api/categories/{id}`, `GET/POST/PUT/DELETE /api/protocols` | `admin` (editar/crear) / Todos lectura |
+| **Estadísticas** | `GET /api/stats/overview`, `GET /api/stats/by-hour`, `GET /api/stats/by-category`, `GET /api/stats/false-alarms` | Todos autenticados |
+| **WebSockets** | `WS /ws/alerts?token=...`, `WS /ws/cameras/{id}?token=...` | JWT válido |
 
 ---
 
@@ -208,17 +211,18 @@ Remove-Item Env:PGPASSWORD
 ```powershell
 npm run test
 ```
-La suite verifica 47 casos automatizados cubriendo:
+La suite verifica **55 casos automatizados** cubriendo:
 - Integridad de las 12 tablas Vigía, 10 enums, claves foráneas y restricciones (`chk_cameras_fps`).
-- Autenticación JWT con `email` y roles `admin`, `operator`, `auditor`.
-- CRUD de zonas, cámaras, enmascaramiento de credenciales RTSP y stream MP4 de prueba.
-- Pipeline YOLOv8n + MediaPipe Pose + detectores de caídas, inmovilidad, movimientos bruscos, gestos de auxilio y violencia.
-- Exclusión de `system_test` en las vistas estadísticas `v_incidents_by_hour`, `v_incidents_by_category` y `v_false_alarm_percentage`.
+- Autenticación JWT con `email`, revocación persistente en logout y roles `admin`, `operator`, `auditor`.
+- CRUD de zonas, cámaras, sirenas Arduino (adaptador Serial/Bluetooth), contactos, categorías, protocolos y términos legales.
+- Flujo completo de incidentes, captura y descarga segura de evidencias, silenciado de alarmas, revisión humana y exclusión de `system_test` en vistas estadísticas.
+- Pipeline YOLOv8n + MediaPipe Pose + detectores de caídas, inmovilidad, movimientos bruscos, gestos de auxilio y violencia + evaluación de precisión/recall.
+- Canales WebSocket `/ws/alerts` y `/ws/cameras/{id}` autenticados por JWT.
 
 ---
 
-## ⚠️ Limitaciones y Funcionalidades Pendientes
+## ⚠️ Limitaciones y Consideraciones
 
-1. **Tablas creadas pendientes de routers REST dedicados**: Las tablas `terms_and_conditions`, `terms_acceptances`, `sirens`, `incidents` (silenciado/revisión), `evidence` (almacenamiento forense automático), `emergency_contacts`, `notifications` (despacho SMTP) y `protocols` ya existen en PostgreSQL y SQLAlchemy, quedando listas para implementar sus endpoints y servicios en las siguientes iteraciones.
-2. **Clasificación definitiva de violencia/armas**: `ViolenceDetector` incluye la interfaz `IViolenceActionModel` y heurística experimental; la detección validada de `PHYSICAL_ASSAULT`, `ARMED_ASSAULT` y `WEAPON_DETECTED` requiere integrar pesos entrenados específicos.
-3. **Soporte MP4 vs enum `video_source_type`**: Para respetar estrictamente el enum (`webcam`, `rtsp`) del DBML, la reproducción de MP4 de prueba se ejecuta en memoria vía `/api/cameras/test-mp4/*` y `/api/ai/analyze-video` sin persistir `mp4` en la tabla `cameras`.
+1. **Clasificación definitiva de violencia/armas**: `ViolenceDetector` incluye la interfaz `IViolenceActionModel` y heurística experimental; la detección validada con alta precisión de `PHYSICAL_ASSAULT`, `ARMED_ASSAULT` y `WEAPON_DETECTED` requiere integrar pesos entrenados específicos.
+2. **Soporte MP4 vs enum `video_source_type`**: Para respetar estrictamente el enum (`webcam`, `rtsp`) del DBML, la reproducción de MP4 de prueba se ejecuta en memoria vía `/api/cameras/test-mp4/*` y `/api/ai/analyze-video` sin persistir `mp4` en la tabla `cameras`.
+3. **Hardware externo y SMTP**: El envío de correos SMTP requiere configurar credenciales reales en `.env` (`EMAIL_NOTIFICATIONS_ENABLED=true`). Las sirenas Arduino operan con adaptador lógico seguro cuando no hay un puerto `COM` o `pyserial` conectado.
